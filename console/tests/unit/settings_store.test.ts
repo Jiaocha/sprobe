@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '../../src/api/client'
-import { defaultSettings, useSettingsStore } from '../../src/stores/settings'
+import { defaultSettings, resolveServerEndpoint, useSettingsStore } from '../../src/stores/settings'
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>()
@@ -37,12 +37,16 @@ test('useSettingsStore enforces HD-A defaults, syncs remote config, and handles 
   setActivePinia(createPinia())
 
   try {
-    // Verify HD-A threshold defaults
+    // Verify HD-A threshold defaults and legacy placeholder migration
     assert.equal(defaultSettings.refreshInterval, 10)
     assert.equal(defaultSettings.alertThresholds.cpuRatio, 90)
     assert.equal(defaultSettings.alertThresholds.memRatio, 95)
     assert.equal(defaultSettings.alertThresholds.diskRatio, 90)
     assert.equal(defaultSettings.alertThresholds.trafficRatio, 80)
+    assert.equal(
+      resolveServerEndpoint('https://monitor.example.com/api/v1/ingest'),
+      defaultSettings.serverEndpoint
+    )
 
     const store = useSettingsStore()
 

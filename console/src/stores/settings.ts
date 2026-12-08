@@ -49,14 +49,29 @@ export const defaultSettings: SiteSettings = {
   },
 }
 
+const LEGACY_PLACEHOLDER_HOST = 'monitor.example.com'
+
+export function resolveServerEndpoint(raw?: string | null): string {
+  const trimmed = (raw || '').trim()
+  if (trimmed && !trimmed.includes(LEGACY_PLACEHOLDER_HOST)) {
+    return trimmed
+  }
+  if (typeof window !== 'undefined' && window.location?.origin?.startsWith('http')) {
+    return `${window.location.origin}/api/v1/ingest`
+  }
+  return defaultSettings.serverEndpoint
+}
+
 function loadLocalSettings(): SiteSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY)
     if (raw) {
-      return { ...defaultSettings, ...JSON.parse(raw) }
+      const merged = { ...defaultSettings, ...JSON.parse(raw) }
+      merged.serverEndpoint = resolveServerEndpoint(merged.serverEndpoint)
+      return merged
     }
   } catch (_) {}
-  return { ...defaultSettings }
+  return { ...defaultSettings, serverEndpoint: resolveServerEndpoint() }
 }
 
 export const useSettingsStore = defineStore('settings', () => {
@@ -66,7 +81,9 @@ export const useSettingsStore = defineStore('settings', () => {
     try {
       const remote = await fetchSettingsApi<SiteSettings>()
       if (remote && Object.keys(remote).length > 0) {
-        settings.value = { ...settings.value, ...remote }
+        const merged = { ...settings.value, ...remote }
+        merged.serverEndpoint = resolveServerEndpoint(merged.serverEndpoint)
+        settings.value = merged
         localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings.value))
       }
     } catch (_) {}

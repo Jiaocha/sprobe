@@ -2,7 +2,7 @@
 import { ref, watch, computed } from 'vue'
 import { X, Copy, Check, Terminal, Settings, Server } from 'lucide-vue-next'
 import type { NodeFormData } from '../stores/nodes'
-import { useSettingsStore } from '../stores/settings'
+import { resolveServerEndpoint, useSettingsStore } from '../stores/settings'
 
 const settingsStore = useSettingsStore()
 
@@ -77,12 +77,16 @@ watch(
 
 const installCommands = computed(() => {
   const s = settingsStore.settings
-  const endpoint = s.serverEndpoint
+  const endpoint = resolveServerEndpoint(s.serverEndpoint)
+  const originUrl =
+    typeof window !== 'undefined' && window.location?.origin?.startsWith('http')
+      ? window.location.origin
+      : 'https://sprobe-console.pages.dev'
   const token = s.globalToken || '<YOUR_SPROBE_TOKEN>'
   const host = form.value.hostname || 'my-node'
 
   return {
-    linux: `curl -fsSL https://sprobe-console.pages.dev/install.sh | bash -s -- --endpoint "${endpoint}" --token "${token}" --name "${host}"`,
+    linux: `curl -fsSL ${originUrl}/install.sh | bash -s -- --endpoint "${endpoint}" --token "${token}" --name "${host}"`,
     windows: `sprobe.exe --install-service -c C:\\ProgramData\\Sprobe\\config.toml`,
     docker: `docker run -d --name sprobe --restart always --net host --pid host -v /:/rootfs:ro -e SPROBE_TOKEN="${token}" sprobe:latest`,
   }

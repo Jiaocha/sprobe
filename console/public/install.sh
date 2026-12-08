@@ -128,12 +128,18 @@ if [ -n "${TOKEN}" ]; then
   TOKEN_FILE_VAL="/etc/sprobe/token"
 fi
 
+if [[ "$ENDPOINT" == */ingest ]]; then
+  HEARTBEAT_ENDPOINT="${ENDPOINT%/ingest}/heartbeat"
+else
+  HEARTBEAT_ENDPOINT="${ENDPOINT%/}/heartbeat"
+fi
+
 cat <<EOF > /etc/sprobe/sprobe.toml
 schema_version = "1.0"
 
 [agent]
 hostname = "${HOSTNAME_VAL}"
-labels = { group = "Default", provider = "Auto-Install" }
+labels = { group = "Default", provider = "Auto-Install", display_name = "${HOSTNAME_VAL}" }
 
 [collect]
 fast_interval_seconds = ${INTERVAL}
@@ -158,6 +164,7 @@ fsync = "batch"
 [output.push]
 enabled = true
 endpoint = "${ENDPOINT}"
+heartbeat_endpoint = "${HEARTBEAT_ENDPOINT}"
 token_file = "${TOKEN_FILE_VAL}"
 interval_seconds = 30
 heartbeat_interval_seconds = 30
