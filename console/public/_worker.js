@@ -1,5 +1,6 @@
 // Sprobe 边缘端唯一授权后端服务 - 零 KV 配额消耗保护模式 (Zero-KV-Write Guard)
-// 完全基于 Cloudflare Cache API (`caches.default`) 与边缘热内存，0 KV 读写，永久免疫 429 配额耗尽。
+// 优先通过 Cloudflare 免费 D1 (env.DB) 实现全球跨 POP 持久同步，无 DB 绑定时回退 Cache API 与边缘热内存。
+// 全链路 0 Workers KV 读写，永久免疫 KV 429 配额耗尽。
 
 const ZERO_KV_MODE = true
 const SCHEMA_VERSION = '1.0'
@@ -272,6 +273,216 @@ function publicSnapshotProjection(snapshot) {
   }
 }
 
+async function hasSeenBatch(env, idemKey) {
+  if (seenBatchIds.has(idemKey)) return true
+  if (env && env.DB) {
+    try {
+      const row = await env.DB.prepare('SELECT 1 AS ok FROM seen_batches WHERE idem_key = ? LIMIT 1')
+        .bind(idemKey)
+        .first()
+      if (row) {
+        seenBatchIds.add(idemKey)
+        return true
+      }
+    } catch (_) {}
+  }
+  return false
+}
+
+async function markBatchSeen(env, idemKey) {
+  if (seenBatchIds.size > 500) {
+    const oldest = seenBatchIds.values().next().value
+    seenBatchIds.delete(oldest)
+  }
+  seenBatchIds.add(idemKey)
+  if (env && env.DB) {
+    try {
+      const now = Date.now()
+      await env.DB.prepare('INSERT OR IGNORE INTO seen_batches (idem_key, created_at) VALUES (?, ?)')
+        .bind(idemKey, now)
+        .run()
+      if (now % 50 === 0) {
+        await env.DB.prepare('DELETE FROM seen_batches WHERE created_at < ?')
+          .bind(now - 24 * 3600 * 1000)
+          .run()
+      }
+    } catch (_) {}
+  }
+}
+
+async function loadNodeRecord(env, request, cache, agentId) {
+  if (env && env.DB) {
+    try {
+      const row = await env.DB.prepare(
+        'SELECT meta_json, snapshot_json FROM node_state WHERE agent_id = ? LIMIT 1'
+      )
+        .bind(agentId)
+        .first()
+      if (row) {
+        const meta = row.meta_json ? JSON.parse(row.meta_json) : null
+        const snap = row.snapshot_json ? JSON.parse(row.snapshot_json) : null
+        const validSnap = snap && snap.schema_version ? snap : null
+        if (meta) inMemoryNodesMeta.set(agentId, meta)
+        if (validSnap) inMemorySnapshots.set(agentId, validSnap)
+        knownNodeIdsSet.add(agentId)
+        return { meta, snapshot: validSnap }
+      }
+    } catch (_) {}
+  }
+
+  let meta = inMemoryNodesMeta.get(agentId) || null
+  let snapshot = inMemorySnapshots.get(agentId) || null
+
+  if (!meta) {
+    try {
+      const metaCacheUrl = new URL(`/api/_cache/meta/${agentId}`, request.url)
+      const cached = await cache.match(metaCacheUrl.toString())
+      if (cached) meta = await cached.json()
+    } catch (_) {}
+  }
+  if (!snapshot) {
+    try {
+      const singleCacheUrl = new URL(`/api/_cache/snapshot/${agentId}`, request.url)
+      const cached = await cache.match(singleCacheUrl.toString())
+      if (cached) snapshot = await cached.json()
+    } catch (_) {}
+  }
+  return { meta, snapshot }
+}
+
+async function saveNodeRecord(env, request, cache, agentId, meta, snapshot) {
+  inMemoryNodesMeta.set(agentId, meta)
+  if (snapshot) {
+    inMemorySnapshots.set(agentId, snapshot)
+  }
+  knownNodeIdsSet.add(agentId)
+
+  if (env && env.DB) {
+    try {
+      const nowIso = new Date().toISOString()
+      const snapStr = JSON.stringify(snapshot || {})
+      await env.DB.prepare(
+        'INSERT INTO node_state (agent_id, meta_json, snapshot_json, updated_at) VALUES (?, ?, ?, ?) ' +
+          'ON CONFLICT(agent_id) DO UPDATE SET meta_json = excluded.meta_json, ' +
+          'snapshot_json = CASE WHEN excluded.snapshot_json != \'{}\' THEN excluded.snapshot_json ELSE node_state.snapshot_json END, ' +
+          'updated_at = excluded.updated_at'
+      )
+        .bind(agentId, JSON.stringify(meta), snapStr, nowIso)
+        .run()
+    } catch (_) {}
+  }
+
+  try {
+    if (snapshot) {
+      const singleCacheUrl = new URL(`/api/_cache/snapshot/${agentId}`, request.url)
+      await cache.put(
+        singleCacheUrl.toString(),
+        new Response(JSON.stringify(snapshot), {
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
+        })
+      )
+    }
+    const metaCacheUrl = new URL(`/api/_cache/meta/${agentId}`, request.url)
+    await cache.put(
+      metaCacheUrl.toString(),
+      new Response(JSON.stringify(meta), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
+      })
+    )
+    const idsCacheUrl = new URL('/api/_cache/ids', request.url)
+    await cache.put(
+      idsCacheUrl.toString(),
+      new Response(JSON.stringify(Array.from(knownNodeIdsSet)), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
+      })
+    )
+  } catch (_) {}
+}
+
+async function listAllMeta(env, request, cache) {
+  if (env && env.DB) {
+    try {
+      const res = await env.DB.prepare('SELECT meta_json FROM node_state').all()
+      const list = []
+      for (const row of res?.results || []) {
+        if (row?.meta_json) {
+          const parsed = JSON.parse(row.meta_json)
+          list.push(parsed)
+          if (parsed?.agent_id) {
+            inMemoryNodesMeta.set(parsed.agent_id, parsed)
+            knownNodeIdsSet.add(parsed.agent_id)
+          }
+        }
+      }
+      return list
+    } catch (_) {}
+  }
+
+  if (inMemoryNodesMeta.size > 0) {
+    return Array.from(inMemoryNodesMeta.values())
+  }
+  const metaList = []
+  try {
+    const idsCacheUrl = new URL('/api/_cache/ids', request.url)
+    const cachedIdsResp = await cache.match(idsCacheUrl.toString())
+    const ids = cachedIdsResp ? await cachedIdsResp.json() : Array.from(knownNodeIdsSet)
+    for (const id of ids) {
+      const metaCacheUrl = new URL(`/api/_cache/meta/${id}`, request.url)
+      const cached = await cache.match(metaCacheUrl.toString())
+      if (cached) metaList.push(await cached.json())
+    }
+  } catch (_) {}
+  return metaList
+}
+
+async function loadSettings(env, request, cache) {
+  if (env && env.DB) {
+    try {
+      const row = await env.DB.prepare('SELECT value_json FROM app_settings WHERE id = ? LIMIT 1')
+        .bind('global')
+        .first()
+      if (row?.value_json) {
+        cachedSettings = JSON.parse(row.value_json)
+        return cachedSettings
+      }
+    } catch (_) {}
+  }
+  if (cachedSettings) return cachedSettings
+  try {
+    const settingsCacheUrl = new URL('/api/_cache/settings', request.url)
+    const cached = await cache.match(settingsCacheUrl.toString())
+    if (cached) {
+      cachedSettings = await cached.json()
+      return cachedSettings
+    }
+  } catch (_) {}
+  return {}
+}
+
+async function saveSettings(env, request, cache, nextSettings) {
+  cachedSettings = nextSettings
+  if (env && env.DB) {
+    try {
+      const nowIso = new Date().toISOString()
+      await env.DB.prepare(
+        'INSERT INTO app_settings (id, value_json, updated_at) VALUES (?, ?, ?) ' +
+          'ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at'
+      )
+        .bind('global', JSON.stringify(nextSettings), nowIso)
+        .run()
+    } catch (_) {}
+  }
+  try {
+    const settingsCacheUrl = new URL('/api/_cache/settings', request.url)
+    await cache.put(
+      settingsCacheUrl.toString(),
+      new Response(JSON.stringify(nextSettings), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=2592000' },
+      })
+    )
+  } catch (_) {}
+}
+
 async function sendNotification(title, message) {
   try {
     const settings = cachedSettings
@@ -350,7 +561,7 @@ export default {
         }
 
         const idemKey = `${agentId}:${instanceId}:${batchId}`
-        if (seenBatchIds.has(idemKey)) {
+        if (await hasSeenBatch(env, idemKey)) {
           return jsonRes({
             schema_version: SCHEMA_VERSION,
             status: 'accepted',
@@ -369,22 +580,19 @@ export default {
           }
         }
 
-        if (seenBatchIds.size > 500) {
-          const oldest = seenBatchIds.values().next().value
-          seenBatchIds.delete(oldest)
-        }
-        seenBatchIds.add(idemKey)
+        await markBatchSeen(env, idemKey)
 
         snapshots.sort((a, b) => (a.sequence || 0) - (b.sequence || 0))
         const latest = snapshots[snapshots.length - 1]
-        const prevSnap = inMemorySnapshots.get(agentId)
+        const prevRec = await loadNodeRecord(env, request, cache, agentId)
+        const prevSnap = prevRec.snapshot
         const isNewer =
           !prevSnap ||
           Date.parse(latest.collected_at || 0) >= Date.parse(prevSnap.collected_at || 0)
 
         if (isNewer) {
           const nowIso = new Date().toISOString()
-          const existingMeta = inMemoryNodesMeta.get(agentId) || {}
+          const existingMeta = prevRec.meta || {}
           const netAgg = physicalThroughput(latest)
           const diskRatio = maxFilesystemUsage(latest)
 
@@ -418,36 +626,15 @@ export default {
             cycle_outbound_ratio: latest.network?.cycle_outbound_ratio ?? null,
           }
 
-          inMemorySnapshots.set(agentId, latest)
-          inMemoryNodesMeta.set(agentId, meta)
-          knownNodeIdsSet.add(agentId)
-
-          const singleCacheUrl = new URL(`/api/_cache/snapshot/${agentId}`, request.url)
-          await cache.put(
-            singleCacheUrl.toString(),
-            new Response(JSON.stringify(latest), {
-              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
-            })
-          )
-          const metaCacheUrl = new URL(`/api/_cache/meta/${agentId}`, request.url)
-          await cache.put(
-            metaCacheUrl.toString(),
-            new Response(JSON.stringify(meta), {
-              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
-            })
-          )
-          const idsCacheUrl = new URL(`/api/_cache/ids`, request.url)
-          await cache.put(
-            idsCacheUrl.toString(),
-            new Response(JSON.stringify(Array.from(knownNodeIdsSet)), {
-              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
-            })
-          )
+          await saveNodeRecord(env, request, cache, agentId, meta, latest)
 
           // 告警冷却防风暴 (10 分钟)
           const nowAlert = Date.now()
           const lastAlert = lastAlertSentMap.get(agentId) || 0
           if (nowAlert - lastAlert >= 600_000) {
+            if (!cachedSettings) {
+              await loadSettings(env, request, cache)
+            }
             const cpuRatio = meta.kpis.cpu_usage_ratio ?? 0
             const memRatio = meta.kpis.memory_usage_ratio ?? 0
             const cpuThresh = cachedSettings?.alertThresholds?.cpuRatio
@@ -495,7 +682,8 @@ export default {
           return errorRes(422, 'validation_failed', '缺少 agent_id')
         }
         const nowIso = new Date().toISOString()
-        const existing = inMemoryNodesMeta.get(agentId) || {
+        const prevRec = await loadNodeRecord(env, request, cache, agentId)
+        const existing = prevRec.meta || {
           agent_id: agentId,
           hostname: 'unknown',
           os: 'linux',
@@ -511,16 +699,7 @@ export default {
         if (typeof hb.wal_snapshots === 'number') {
           existing.wal_snapshots = hb.wal_snapshots
         }
-        inMemoryNodesMeta.set(agentId, existing)
-        knownNodeIdsSet.add(agentId)
-
-        const metaCacheUrl = new URL(`/api/_cache/meta/${agentId}`, request.url)
-        await cache.put(
-          metaCacheUrl.toString(),
-          new Response(JSON.stringify(existing), {
-            headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
-          })
-        )
+        await saveNodeRecord(env, request, cache, agentId, existing, prevRec.snapshot)
         return jsonRes({ status: 'ok', server_time: nowIso })
       } catch (err) {
         return errorRes(400, 'invalid_json', err.message || 'Heartbeat 解析失败')
@@ -534,22 +713,7 @@ export default {
         return errorRes(401, 'unauthorized', 'view=full 需要管理员认证')
       }
 
-      let metaList = []
-      if (inMemoryNodesMeta.size > 0) {
-        metaList = Array.from(inMemoryNodesMeta.values())
-      } else {
-        try {
-          const idsCacheUrl = new URL(`/api/_cache/ids`, request.url)
-          const cachedIdsResp = await cache.match(idsCacheUrl.toString())
-          const ids = cachedIdsResp ? await cachedIdsResp.json() : Array.from(knownNodeIdsSet)
-          for (const id of ids) {
-            const metaCacheUrl = new URL(`/api/_cache/meta/${id}`, request.url)
-            const cached = await cache.match(metaCacheUrl.toString())
-            if (cached) metaList.push(await cached.json())
-          }
-        } catch (_) {}
-      }
-
+      const metaList = await listAllMeta(env, request, cache)
       const nowMs = Date.now()
       const summary = {
         total: metaList.length,
@@ -632,7 +796,7 @@ export default {
         {
           ETag: etag,
           'Cache-Control':
-            requestedView === 'full' ? 'private, no-store' : 'public, s-maxage=10, stale-while-revalidate=30',
+            requestedView === 'full' ? 'private, no-store' : 'public, s-maxage=5, stale-while-revalidate=15',
           Vary: 'Authorization',
         }
       )
@@ -651,20 +815,13 @@ export default {
         return errorRes(401, 'unauthorized', '完整快照视图需要管理员鉴权')
       }
 
-      let snapshot = inMemorySnapshots.get(id)
-      if (!snapshot) {
-        try {
-          const singleCacheUrl = new URL(`/api/_cache/snapshot/${id}`, request.url)
-          const cached = await cache.match(singleCacheUrl.toString())
-          if (cached) snapshot = await cached.json()
-        } catch (_) {}
-      }
-
+      const rec = await loadNodeRecord(env, request, cache, id)
+      const snapshot = rec.snapshot
       if (!snapshot) {
         return errorRes(404, 'node_not_found', `未找到节点 ${id} 的近期快照`)
       }
 
-      const meta = inMemoryNodesMeta.get(id) || {}
+      const meta = rec.meta || {}
       const online = meta.last_push_at || meta.last_heartbeat_at ? isOnline(meta, Date.now()) : true
       return jsonRes(
         {
@@ -701,14 +858,8 @@ export default {
     // 6. GET/POST /api/settings
     if (url.pathname === '/api/settings') {
       if (request.method === 'GET') {
-        if (cachedSettings) return jsonRes(cachedSettings)
-        const settingsCacheUrl = new URL(`/api/_cache/settings`, request.url)
-        const cached = await cache.match(settingsCacheUrl.toString())
-        if (cached) {
-          cachedSettings = await cached.json()
-          return jsonRes(cachedSettings)
-        }
-        return jsonRes({})
+        const cur = await loadSettings(env, request, cache)
+        return jsonRes(cur || {})
       }
       if (request.method === 'POST') {
         if (!isAuthorizedAdmin(request, env)) {
@@ -716,14 +867,7 @@ export default {
         }
         try {
           const body = await request.json()
-          cachedSettings = body
-          const settingsCacheUrl = new URL(`/api/_cache/settings`, request.url)
-          await cache.put(
-            settingsCacheUrl.toString(),
-            new Response(JSON.stringify(body), {
-              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=2592000' },
-            })
-          )
+          await saveSettings(env, request, cache, body)
           return jsonRes({ status: 'ok' })
         } catch (err) {
           return errorRes(400, 'invalid_json', err.message || '设置解析失败')
@@ -739,7 +883,8 @@ export default {
       try {
         const body = await request.json()
         if (body?.notifications) {
-          cachedSettings = { ...cachedSettings, notifications: body.notifications }
+          const cur = await loadSettings(env, request, cache)
+          await saveSettings(env, request, cache, { ...cur, notifications: body.notifications })
         }
         await sendNotification('测试告警连通性', '这是一条来自 Cloudflare 边缘 Worker 的 Sprobe 监控测试消息。')
         return jsonRes({ status: 'ok' })

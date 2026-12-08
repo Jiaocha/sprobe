@@ -329,3 +329,113 @@ test('TC-EDG-001 & TC-EDG-003: overview/detail view=public strips secrets while 
   )
   assert.equal(settingsOk.status, 200)
 })
+
+function createMockD1() {
+  const nodeState = new Map<string, { meta_json: string; snapshot_json: string; updated_at: string }>()
+  const seenBatches = new Map<string, number>()
+  const appSettings = new Map<string, { value_json: string; updated_at: string }>()
+
+  return {
+    nodeState,
+    seenBatches,
+    appSettings,
+    prepare(sql: string) {
+      const normalized = sql.replace(/\s+/g, ' ').trim()
+      const makeStmt = (args: unknown[] = []) => ({
+        bind(...nextArgs: unknown[]) {
+          return makeStmt(nextArgs)
+        },
+        async first<T = Record<string, unknown>>() {
+          if (normalized.startsWith('SELECT 1 AS ok FROM seen_batches')) {
+            return (seenBatches.has(String(args[0])) ? { ok: 1 } : null) as T | null
+          }
+          if (normalized.startsWith('SELECT meta_json, snapshot_json FROM node_state')) {
+            const row = nodeState.get(String(args[0]))
+            return (row ? { meta_json: row.meta_json, snapshot_json: row.snapshot_json } : null) as T | null
+          }
+          if (normalized.startsWith('SELECT value_json FROM app_settings')) {
+            const row = appSettings.get(String(args[0]))
+            return (row ? { value_json: row.value_json } : null) as T | null
+          }
+          return null
+        },
+        async all<T = Record<string, unknown>>() {
+          if (normalized.startsWith('SELECT meta_json FROM node_state')) {
+            const results = Array.from(nodeState.values()).map((r) => ({ meta_json: r.meta_json }))
+            return { results: results as T[] }
+          }
+          return { results: [] as T[] }
+        },
+        async run() {
+          if (normalized.startsWith('INSERT OR IGNORE INTO seen_batches')) {
+            const key = String(args[0])
+            if (!seenBatches.has(key)) seenBatches.set(key, Number(args[1]))
+          } else if (normalized.startsWith('DELETE FROM seen_batches')) {
+            const cutoff = Number(args[0])
+            for (const [k, ts] of seenBatches.entries()) {
+              if (ts < cutoff) seenBatches.delete(k)
+            }
+          } else if (normalized.startsWith('INSERT INTO node_state')) {
+            const [agentId, metaJson, snapJson, updatedAt] = args.map(String)
+            const prev = nodeState.get(agentId)
+            nodeState.set(agentId, {
+              meta_json: metaJson,
+              snapshot_json: snapJson !== '{}' ? snapJson : prev?.snapshot_json || '{}',
+              updated_at: updatedAt,
+            })
+          } else if (normalized.startsWith('INSERT INTO app_settings')) {
+            const [id, valueJson, updatedAt] = args.map(String)
+            appSettings.set(id, { value_json: valueJson, updated_at: updatedAt })
+          }
+          return { success: true }
+        },
+      })
+      return makeStmt()
+    },
+  }
+}
+
+test('TC-EDG-004: D1 persistence survives cross-POP queries and preserves snapshots across heartbeats', async () => {
+  const db = createMockD1()
+  const d1Env = { ...TEST_ENV, DB: db }
+  const snap = makeValidSnapshot(10)
+  ;(snap.agent as Record<string, unknown>).agent_id = 'agent-d1-global-001'
+
+  const ingestRes = await worker.fetch(
+    new Request('https://example.test/api/v1/ingest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        schema_version: '1.0',
+        batch_id: 'd1-batch-001',
+        agent_id: 'agent-d1-global-001',
+        instance_id: 'inst-d1',
+        snapshots: [snap],
+      }),
+    }),
+    d1Env
+  )
+  assert.equal(ingestRes.status, 200)
+  assert.equal(db.nodeState.has('agent-d1-global-001'), true)
+  assert.equal(db.seenBatches.has('agent-d1-global-001:inst-d1:d1-batch-001'), true)
+
+  // Heartbeat updates wal_snapshots in D1 without erasing snapshot_json
+  const hbRes = await worker.fetch(
+    new Request('https://example.test/api/v1/heartbeat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent_id: 'agent-d1-global-001', wal_snapshots: 7 }),
+    }),
+    d1Env
+  )
+  assert.equal(hbRes.status, 200)
+  const stored = db.nodeState.get('agent-d1-global-001')!
+  assert.ok(stored.snapshot_json.includes('agent-d1-global-001'))
+  assert.equal(JSON.parse(stored.meta_json).wal_snapshots, 7)
+
+  // Overview reads directly from D1 node_state
+  const ovRes = await worker.fetch(new Request('https://example.test/api/readonly/overview'), d1Env)
+  assert.equal(ovRes.status, 200)
+  const ovBody = (await ovRes.json()) as { nodes: Array<{ agent_id: string }> }
+  assert.ok(ovBody.nodes.some((n) => n.agent_id === 'agent-d1-global-001'))
+})
