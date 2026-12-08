@@ -102,6 +102,29 @@ test('TC-UI-003: useNodesStore keeps errorState explicit on API failure and isol
     assert.equal(store.isLive, true)
     assert.equal(store.nodes.length, 1)
     assert.equal(store.nodes[0].agent_id, 'live-node-1')
+    assert.equal(store.summary?.total, 1)
+
+    // Deleting a live node immediately updates nodes & summary and sends DELETE request when authenticated
+    globalThis.localStorage.setItem('sprobe_admin_token', 'test-pass')
+    setActivePinia(createPinia())
+    const liveStore = useNodesStore()
+    await liveStore.refreshOverview()
+    assert.equal(liveStore.summary?.total, 1)
+
+    let deleteMethod = ''
+    let deleteUrl = ''
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      deleteUrl = String(input)
+      deleteMethod = init?.method || 'GET'
+      return new Response(JSON.stringify({ status: 'deleted' }), { status: 200 })
+    }) as typeof fetch
+
+    await liveStore.deleteNode('live-node-1')
+    assert.equal(liveStore.nodes.length, 0)
+    assert.equal(liveStore.summary?.total, 0)
+    assert.equal(liveStore.summary?.online, 0)
+    assert.equal(deleteMethod, 'DELETE')
+    assert.ok(deleteUrl.includes('/api/readonly/nodes/live-node-1'))
   } finally {
     globalThis.fetch = origFetch
     ;(globalThis as Record<string, unknown>).localStorage = origLocal

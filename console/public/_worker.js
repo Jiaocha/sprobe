@@ -399,6 +399,34 @@ async function saveNodeRecord(env, request, cache, agentId, meta, snapshot) {
   } catch (_) {}
 }
 
+async function deleteNodeRecord(env, request, cache, agentId) {
+  inMemoryNodesMeta.delete(agentId)
+  inMemorySnapshots.delete(agentId)
+  knownNodeIdsSet.delete(agentId)
+
+  if (env && env.DB) {
+    try {
+      await env.DB.prepare('DELETE FROM node_state WHERE agent_id = ?').bind(agentId).run()
+    } catch (_) {}
+  }
+
+  try {
+    const metaCacheUrl = new URL(`/api/_cache/meta/${agentId}`, request.url)
+    const snapCacheUrl = new URL(`/api/_cache/snapshot/${agentId}`, request.url)
+    if (typeof cache.delete === 'function') {
+      await cache.delete(metaCacheUrl.toString())
+      await cache.delete(snapCacheUrl.toString())
+    }
+    const idsCacheUrl = new URL('/api/_cache/ids', request.url)
+    await cache.put(
+      idsCacheUrl.toString(),
+      new Response(JSON.stringify(Array.from(knownNodeIdsSet)), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
+      })
+    )
+  } catch (_) {}
+}
+
 async function listAllMeta(env, request, cache) {
   if (env && env.DB) {
     try {
@@ -802,7 +830,20 @@ export default {
       )
     }
 
-    // 4. GET /api/readonly/nodes/:id
+    // 4. GET / DELETE /api/readonly/nodes/:id
+    if (url.pathname.startsWith('/api/readonly/nodes/') && request.method === 'DELETE') {
+      if (!isAuthorizedAdmin(request, env)) {
+        return errorRes(401, 'unauthorized', '删除节点需要管理员鉴权')
+      }
+      const parts = url.pathname.split('/')
+      const id = decodeURIComponent(parts[parts.length - 1] || '').trim()
+      if (!id) {
+        return errorRes(404, 'not_found', '缺少节点 agent_id')
+      }
+      await deleteNodeRecord(env, request, cache, id)
+      return jsonRes({ status: 'deleted', agent_id: id })
+    }
+
     if (url.pathname.startsWith('/api/readonly/nodes/') && request.method === 'GET') {
       const parts = url.pathname.split('/')
       const id = parts[parts.length - 1]

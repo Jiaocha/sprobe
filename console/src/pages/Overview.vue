@@ -62,14 +62,6 @@ const filteredNodes = computed(() => {
 })
 
 const metricsSummary = computed(() => {
-  if (!store.isDemoMode && store.summary) {
-    return {
-      total: store.summary.total,
-      online: store.summary.online,
-      degraded: store.summary.health.degraded + store.summary.health.critical,
-      offline: store.summary.offline,
-    }
-  }
   const list = store.nodes
   return {
     total: list.length,

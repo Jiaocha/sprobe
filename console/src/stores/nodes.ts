@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { ApiError, fetchNodeDetailApi, fetchOverviewApi } from '../api/client'
+import { ApiError, deleteNodeApi, fetchNodeDetailApi, fetchOverviewApi } from '../api/client'
 import type {
   NodeDetailResponse,
   NodeOverviewItem,
@@ -248,11 +248,47 @@ export const useNodesStore = defineStore('nodes', () => {
     nodes.value[idx] = target
   }
 
-  function deleteNode(agentId: string) {
-    const deleted = getDeletedIds()
-    deleted.add(agentId)
-    localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(Array.from(deleted)))
-    nodes.value = nodes.value.filter((n) => n.agent_id !== agentId)
+  function recomputeSummary(list: NodeOverviewItem[]) {
+    if (!summary.value) return
+    summary.value = {
+      ...summary.value,
+      total: list.length,
+      online: list.filter((n) => n.is_online).length,
+      offline: list.filter((n) => !n.is_online).length,
+      health: {
+        ok: list.filter((n) => n.health_status === 'ok').length,
+        degraded: list.filter((n) => n.health_status === 'degraded').length,
+        critical: list.filter((n) => n.health_status === 'critical').length,
+        unknown: list.filter((n) => n.health_status === 'unknown').length,
+      },
+    }
+  }
+
+  async function deleteNode(agentId: string) {
+    const next = nodes.value.filter((n) => n.agent_id !== agentId)
+    nodes.value = next
+    recomputeSummary(next)
+
+    if (isDemoMode.value) {
+      const deleted = getDeletedIds()
+      deleted.add(agentId)
+      localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(Array.from(deleted)))
+      return
+    }
+
+    const auth = useAuthStore()
+    if (auth.token) {
+      try {
+        await deleteNodeApi(agentId, auth.token)
+      } catch (err) {
+        const deleted = getDeletedIds()
+        deleted.add(agentId)
+        localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(Array.from(deleted)))
+        if (err instanceof ApiError && err.status === 401 && auth.isAdmin) {
+          auth.logout()
+        }
+      }
+    }
   }
 
   async function resetDemoDefaults() {

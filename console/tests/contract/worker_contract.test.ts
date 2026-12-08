@@ -386,6 +386,8 @@ function createMockD1() {
           } else if (normalized.startsWith('INSERT INTO app_settings')) {
             const [id, valueJson, updatedAt] = args.map(String)
             appSettings.set(id, { value_json: valueJson, updated_at: updatedAt })
+          } else if (normalized.startsWith('DELETE FROM node_state')) {
+            nodeState.delete(String(args[0]))
           }
           return { success: true }
         },
@@ -438,4 +440,21 @@ test('TC-EDG-004: D1 persistence survives cross-POP queries and preserves snapsh
   assert.equal(ovRes.status, 200)
   const ovBody = (await ovRes.json()) as { nodes: Array<{ agent_id: string }> }
   assert.ok(ovBody.nodes.some((n) => n.agent_id === 'agent-d1-global-001'))
+
+  // DELETE /api/readonly/nodes/:id requires admin auth & removes node from D1
+  const delUnauth = await worker.fetch(
+    new Request('https://example.test/api/readonly/nodes/agent-d1-global-001', { method: 'DELETE' }),
+    d1Env
+  )
+  assert.equal(delUnauth.status, 401)
+
+  const delAuth = await worker.fetch(
+    new Request('https://example.test/api/readonly/nodes/agent-d1-global-001', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${TEST_ENV.ADMIN_PASSWORD}` },
+    }),
+    d1Env
+  )
+  assert.equal(delAuth.status, 200)
+  assert.equal(db.nodeState.has('agent-d1-global-001'), false)
 })
