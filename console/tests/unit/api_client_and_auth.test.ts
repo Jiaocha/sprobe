@@ -86,13 +86,25 @@ test('TC-UI-002: useAuthStore enforces backend 401 rejection, executes pending c
 
     // Valid password unlocks and invokes queued callback
     globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ success: true, token: 'secret-pass' }), { status: 200 })) as typeof fetch
+      new Response(JSON.stringify({ success: true, token: 'secret-pass', allow_default_hint: false }), {
+        status: 200,
+      })) as typeof fetch
     const ok = await auth.login('secret-pass')
     assert.equal(ok, true)
     assert.equal(auth.isAdmin, true)
     assert.equal(auth.isAuthModalOpen, false)
+    assert.equal(auth.allowDefaultHint, false)
     await new Promise((r) => setTimeout(r, 80))
     assert.equal(callbackInvoked, true)
+
+    // changePassword updates persisted session token and marks passwordCustomized
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ success: true, token: 'sp1.new.session.sig' }), { status: 200 })) as typeof fetch
+    const chg = await auth.changePassword('secret-pass', 'new-secret-pass')
+    assert.equal(chg.ok, true)
+    assert.equal(auth.token, 'sp1.new.session.sig')
+    assert.equal(auth.passwordCustomized, true)
+    assert.equal(globalThis.localStorage.getItem('sprobe_admin_token'), 'sp1.new.session.sig')
 
     auth.logout()
     assert.equal(auth.isAdmin, false)

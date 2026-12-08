@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, defineAsyncComponent } from 'vue'
+import { ref, onMounted, watch, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { Moon, Sun, Activity, Settings, Lock } from 'lucide-vue-next'
 import { useAuthStore } from './stores/auth'
@@ -15,6 +15,13 @@ const isDark = ref(false)
 onMounted(() => {
   void settingsStore.syncFromServer()
 })
+
+watch(
+  () => auth.isAdmin,
+  (isAdmin) => {
+    void settingsStore.syncFromServer(isAdmin ? auth.token : null)
+  }
+)
 
 function toggleDark() {
   isDark.value = !isDark.value
@@ -33,7 +40,7 @@ function toggleDark() {
             </div>
             <div class="flex items-center space-x-2">
               <span class="font-bold text-base tracking-tight">Sprobe</span>
-              <span class="rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-semibold text-brand-700 dark:bg-brand-950 dark:text-brand-300">
+              <span class="rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-semibold text-brand-700 dark:bg-brand-950 dark:text-brand-300 whitespace-nowrap">
                 Console 1.2
               </span>
             </div>
@@ -52,6 +59,7 @@ function toggleDark() {
             </router-link>
 
             <router-link
+              v-if="auth.isAdmin"
               to="/settings"
               class="flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-colors"
               :class="route.path === '/settings'
@@ -69,7 +77,7 @@ function toggleDark() {
             <router-link to="/overview" class="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 dark:text-slate-300" title="集群总览">
               <Activity class="h-4 w-4" />
             </router-link>
-            <router-link to="/settings" class="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 dark:text-slate-300" title="系统设置">
+            <router-link v-if="auth.isAdmin" to="/settings" class="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 dark:text-slate-300" title="系统设置">
               <Settings class="h-4 w-4" />
             </router-link>
           </div>
@@ -89,7 +97,7 @@ function toggleDark() {
           <button
             v-else
             @click="auth.requireAdmin(undefined, '当前为访客只读模式。输入管理员口令解锁完整视图与写操作。')"
-            class="flex items-center gap-1.5 rounded-full bg-slate-100 py-1 px-2.5 text-xs font-medium text-slate-600 hover:bg-amber-50 hover:text-amber-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
+            class="flex items-center gap-1.5 rounded-full bg-slate-100 py-1 px-2.5 text-xs font-medium text-slate-600 hover:bg-amber-50 hover:text-amber-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer whitespace-nowrap"
           >
             <Lock class="h-3.5 w-3.5 text-slate-400" />
             <span class="hidden sm:inline">访客只读</span>

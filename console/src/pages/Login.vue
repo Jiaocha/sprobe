@@ -25,7 +25,9 @@ async function handleSubmit() {
       const target = typeof route.query.redirect === 'string' ? route.query.redirect : '/overview'
       await router.replace(target)
     } else {
-      errorMsg.value = `口令验证失败（演示默认口令: ${DEFAULT_ADMIN_PASSWORD}）`
+      errorMsg.value = auth.allowDefaultHint
+        ? `口令验证失败（演示默认口令: ${DEFAULT_ADMIN_PASSWORD}）`
+        : '口令验证失败，请确认管理员密码是否正确'
     }
   } finally {
     submitting.value = false

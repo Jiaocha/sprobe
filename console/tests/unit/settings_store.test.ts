@@ -47,16 +47,30 @@ test('useSettingsStore enforces HD-A defaults, syncs remote config, and handles 
       resolveServerEndpoint('https://monitor.example.com/api/v1/ingest'),
       defaultSettings.serverEndpoint
     )
+    assert.deepEqual(defaultSettings.guestPolicy, {
+      hideNodeIp: false,
+      hideInternalMetrics: true,
+      hideOfflineNodes: false,
+    })
 
     const store = useSettingsStore()
 
-    // syncFromServer merges non-empty settings & persists locally
+    // syncFromServer merges non-empty settings & strips transient auth meta fields
     globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ siteTitle: 'Synced Title', refreshInterval: 10 }), {
-        status: 200,
-      })) as typeof fetch
+      new Response(
+        JSON.stringify({
+          siteTitle: 'Synced Title',
+          refreshInterval: 10,
+          passwordCustomized: true,
+          allowDefaultHint: false,
+          guestPolicy: { hideNodeIp: true, hideInternalMetrics: true, hideOfflineNodes: false },
+        }),
+        { status: 200 }
+      )) as typeof fetch
     await store.syncFromServer()
     assert.equal(store.settings.siteTitle, 'Synced Title')
+    assert.equal(store.settings.guestPolicy.hideNodeIp, true)
+    assert.equal((store.settings as unknown as Record<string, unknown>).passwordCustomized, undefined)
     assert.ok(globalThis.localStorage.getItem('sprobe_site_settings')?.includes('Synced Title'))
 
     // save() returns null on 200 and warning string on 401

@@ -6,6 +6,8 @@ import { formatBytes, formatRatio, formatSpeed, getRegionBadge } from '../utils/
 defineProps<{
   nodes: NodeOverviewItem[]
   isDemo?: boolean
+  isAdmin?: boolean
+  hideIp?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -28,7 +30,7 @@ const emit = defineEmits<{
             <th class="px-4 py-3 text-right font-semibold">磁盘</th>
             <th class="px-4 py-3 text-right font-semibold">负载 1m</th>
             <th class="px-4 py-3 text-right font-semibold">下行 / 上行</th>
-            <th class="px-4 py-3 text-right font-semibold">操作</th>
+            <th v-if="isAdmin" class="px-4 py-3 text-right font-semibold">操作</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
@@ -47,7 +49,7 @@ const emit = defineEmits<{
                     <span v-if="isDemo" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-950 dark:text-amber-300">演示</span>
                   </div>
                   <div class="text-[11px] font-mono text-slate-400 truncate max-w-[220px]">
-                    {{ n.os }}/{{ n.arch }}{{ n.ip_address ? ` · ${n.ip_address}` : '' }}
+                    {{ n.os }}/{{ n.arch }}{{ n.ip_address && !hideIp ? ` · ${n.ip_address}` : '' }}
                   </div>
                 </div>
               </div>
@@ -84,7 +86,7 @@ const emit = defineEmits<{
               <span class="text-slate-400 mx-1">/</span>
               <span class="text-emerald-600 dark:text-emerald-400">{{ formatSpeed(n.network_tx_bytes_per_sec) }}</span>
             </td>
-            <td class="px-4 py-3 text-right">
+            <td v-if="isAdmin" class="px-4 py-3 text-right">
               <button
                 type="button"
                 @click="emit('edit', n, $event)"

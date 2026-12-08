@@ -21,6 +21,7 @@ import {
 import type { NodeDetailResponse } from '../types/contract'
 import { useAuthStore } from '../stores/auth'
 import { useNodesStore, type ApiFailureState, type NodeFormData } from '../stores/nodes'
+import { useSettingsStore } from '../stores/settings'
 import { usePolling } from '../composables/usePolling'
 import { useNodeHistory } from '../composables/useNodeHistory'
 import { formatBytes, formatDuration, formatRatio, formatSpeed, getRegionBadge } from '../utils/format'
@@ -34,6 +35,14 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const store = useNodesStore()
+const settingsStore = useSettingsStore()
+
+const hideGuestNoise = computed(
+  () => !auth.isAdmin && settingsStore.settings.guestPolicy?.hideInternalMetrics !== false
+)
+const hideNodeIp = computed(
+  () => !auth.isAdmin && Boolean(settingsStore.settings.guestPolicy?.hideNodeIp)
+)
 
 const agentId = computed(() => String(route.params.id || ''))
 const detail = ref<NodeDetailResponse | null>(null)
@@ -121,6 +130,15 @@ const diskCapacitySummary = computed(() => {
   const totalBytes = chosen.reduce((acc, item) => acc + item.total_bytes, 0)
   const usedBytes = chosen.reduce((acc, item) => acc + Math.max(0, item.used_bytes), 0)
   return totalBytes > 0 ? { totalBytes, usedBytes } : null
+})
+
+const effectiveDiskSummary = computed(() => {
+  const rtTotal = detail.value?.agent_runtime?.disk_total_bytes
+  const rtUsed = detail.value?.agent_runtime?.disk_used_bytes
+  if (typeof rtTotal === 'number' && rtTotal > 0) {
+    return { totalBytes: rtTotal, usedBytes: Math.max(0, rtUsed ?? 0) }
+  }
+  return diskCapacitySummary.value
 })
 const chartLabels = computed(() => points.value.map((p) => p.time))
 const cpuMemSeries = computed(() => [
@@ -249,7 +267,7 @@ function handleDelete() {
                 {{ snap.health.status }}
               </span>
               <span
-                v-if="detail?.view === 'public'"
+                v-if="detail?.view === 'public' && !hideGuestNoise"
                 class="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
               >
                 <Lock class="h-2.5 w-2.5" /> 公开脱敏视图
@@ -257,7 +275,7 @@ function handleDelete() {
             </div>
             <p class="text-xs font-mono text-slate-400 flex flex-wrap items-center gap-x-1.5">
               <span>{{ snap.host.os_name }} · {{ snap.agent.os }}/{{ snap.agent.arch }} · 运行 {{ formatDuration(snap.uptime.host_seconds) }}</span>
-              <template v-if="detail?.agent_runtime.ip_address">
+              <template v-if="detail?.agent_runtime.ip_address && !hideNodeIp">
                 <span>·</span>
                 <button
                   v-if="!detail.agent_runtime.ip_masked"
@@ -268,7 +286,9 @@ function handleDelete() {
                 >
                   {{ copiedIp ? '已复制 IP' : detail.agent_runtime.ip_address }}
                 </button>
-                <span v-else title="解锁管理员权限查看完整 IP">IP {{ detail.agent_runtime.ip_address }}（已脱敏）</span>
+                <span v-else title="解锁管理员权限查看完整 IP">
+                  IP {{ detail.agent_runtime.ip_address }}{{ hideGuestNoise ? '' : '（已脱敏）' }}
+                </span>
               </template>
               <span
                 v-if="detail?.agent_runtime.host_ips && detail.agent_runtime.host_ips.length > 0"
@@ -283,7 +303,7 @@ function handleDelete() {
 
       <div class="flex items-center gap-2">
         <button
-          v-if="detail?.view === 'public' && !auth.isAdmin"
+          v-if="detail?.view === 'public' && !auth.isAdmin && !hideGuestNoise"
           @click="auth.requireAdmin(() => refresh(), '解锁管理员口令以查看进程 Top-N、挂载点与原始网卡明细。')"
           class="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200 cursor-pointer"
         >
@@ -296,14 +316,14 @@ function handleDelete() {
           <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': isLoading }" /> 刷新
         </button>
         <button
-          v-if="snap"
+          v-if="auth.isAdmin && snap"
           @click="openEditModal"
           class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900 cursor-pointer"
         >
           <Edit2 class="h-3.5 w-3.5" />
         </button>
         <button
-          v-if="snap"
+          v-if="auth.isAdmin && snap"
           @click="handleDelete"
           class="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-rose-600 dark:border-rose-900 dark:bg-slate-900 cursor-pointer"
         >
@@ -330,7 +350,7 @@ function handleDelete() {
     <template v-else-if="snap">
       <!-- 健康告警 -->
       <div
-        v-if="snap.health.checks.length > 0"
+        v-if="snap.health.checks.length > 0 && !hideGuestNoise"
         class="rounded-xl border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-900 dark:bg-amber-950/40 space-y-2"
       >
         <div class="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
@@ -369,10 +389,19 @@ function handleDelete() {
             {{ snap.load.average_1m !== null ? `5m ${snap.load.average_5m?.toFixed(2) ?? '—'} · 15m ${snap.load.average_15m?.toFixed(2) ?? '—'}` : 'Windows 队列长度样本' }}
           </div>
         </div>
-        <div class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div v-if="!hideGuestNoise" class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div class="flex items-center gap-1.5 text-xs text-slate-500"><Activity class="h-3.5 w-3.5" /> WAL / 心跳</div>
           <div class="mt-1 text-xl font-bold font-mono">{{ detail?.agent_runtime.wal_snapshots ?? 0 }} 条待发</div>
           <div class="text-[11px] text-slate-400">Sequence #{{ snap.sequence }}</div>
+        </div>
+        <div v-else class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div class="flex items-center gap-1.5 text-xs text-slate-500"><HardDrive class="h-3.5 w-3.5" /> 磁盘有效容量</div>
+          <div class="mt-1 text-xl font-bold font-mono">
+            {{ effectiveDiskSummary ? formatRatio(effectiveDiskSummary.usedBytes / effectiveDiskSummary.totalBytes) : '—' }}
+          </div>
+          <div class="text-[11px] text-slate-400">
+            {{ effectiveDiskSummary ? `${formatBytes(effectiveDiskSummary.usedBytes)} / ${formatBytes(effectiveDiskSummary.totalBytes)}` : '—' }}
+          </div>
         </div>
       </div>
 
@@ -401,15 +430,18 @@ function handleDelete() {
         </div>
       </div>
 
-      <!-- 文件系统容量表 -->
-      <div class="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <!-- 文件系统容量表（访客隐藏内部匿名挂载明细，仅在摘要卡展示去重有效容量） -->
+      <div
+        v-if="!hideGuestNoise"
+        class="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+      >
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div class="flex items-center gap-2">
             <HardDrive class="h-4 w-4 text-brand-600" />
             <h3 class="text-sm font-semibold">文件系统与挂载容量 ({{ snap.filesystems.items.length }})</h3>
           </div>
-          <span v-if="diskCapacitySummary" class="text-xs font-mono text-slate-500 dark:text-slate-400">
-            有效容量合计：{{ formatBytes(diskCapacitySummary.usedBytes) }} / {{ formatBytes(diskCapacitySummary.totalBytes) }}
+          <span v-if="effectiveDiskSummary" class="text-xs font-mono text-slate-500 dark:text-slate-400">
+            有效容量合计：{{ formatBytes(effectiveDiskSummary.usedBytes) }} / {{ formatBytes(effectiveDiskSummary.totalBytes) }}
           </span>
         </div>
         <div class="overflow-x-auto">
@@ -474,8 +506,11 @@ function handleDelete() {
         </div>
       </div>
 
-      <!-- 数据驱动延迟矩阵（无数据时显式标注未开启，绝不渲染假 Ping 值） -->
-      <LatencyMatrix :targets="snap.network.latency?.targets ?? null" />
+      <!-- 数据驱动延迟矩阵（访客且未配置真实目标时隐藏空占位卡片） -->
+      <LatencyMatrix
+        v-if="!hideGuestNoise || (snap.network.latency?.targets?.length ?? 0) > 0"
+        :targets="snap.network.latency?.targets ?? null"
+      />
 
       <!-- Top 进程（仅 full 视图有数据） -->
       <div
@@ -507,6 +542,7 @@ function handleDelete() {
     </template>
 
     <ServerModal
+      v-if="auth.isAdmin"
       :is-open="isEditModalOpen"
       mode="edit"
       :initial-data="editingNode"

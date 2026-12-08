@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { AlertTriangle, FlaskConical, RefreshCw } from 'lucide-vue-next'
+import { useAuthStore } from '../stores/auth'
 import { useNodesStore } from '../stores/nodes'
 
+const auth = useAuthStore()
 const store = useNodesStore()
 </script>
 
@@ -50,6 +52,7 @@ const store = useNodesStore()
         重试
       </button>
       <button
+        v-if="auth.isAdmin"
         @click="store.enableDemoMode()"
         class="rounded-md bg-slate-800 px-2.5 py-1 font-medium text-white hover:bg-slate-700 dark:bg-slate-700 cursor-pointer"
       >

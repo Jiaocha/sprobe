@@ -8,6 +8,8 @@ import QuotaProgress from './QuotaProgress.vue'
 defineProps<{
   node: NodeOverviewItem
   isDemo?: boolean
+  isAdmin?: boolean
+  hideIp?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -62,7 +64,7 @@ function statusBadge(node: NodeOverviewItem) {
           </div>
           <p class="mt-0.5 text-[11px] font-mono text-slate-400 truncate flex items-center gap-1">
             <span class="truncate">{{ node.os }}/{{ node.arch }}</span>
-            <template v-if="node.ip_address">
+            <template v-if="node.ip_address && !hideIp">
               <span>·</span>
               <button
                 v-if="!node.ip_masked"
@@ -75,7 +77,7 @@ function statusBadge(node: NodeOverviewItem) {
               </button>
               <span v-else class="truncate" title="解锁管理员权限查看完整 IP">{{ node.ip_address }}</span>
             </template>
-            <span v-else>· {{ node.agent_id.slice(0, 8) }}</span>
+            <span v-else-if="!hideIp">· {{ node.agent_id.slice(0, 8) }}</span>
           </p>
         </div>
 
@@ -160,7 +162,7 @@ function statusBadge(node: NodeOverviewItem) {
         </span>
       </div>
 
-      <div class="flex items-center gap-1 opacity-75 group-hover:opacity-100">
+      <div v-if="isAdmin" class="flex items-center gap-1 opacity-75 group-hover:opacity-100">
         <button
           type="button"
           @click="emit('edit', node, $event)"

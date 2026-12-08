@@ -404,6 +404,12 @@ export interface AgentRuntime {
   ip_address?: string | null
   ip_masked?: boolean
   host_ips?: string[]
+  cpu_logical_count?: number | null
+  cpu_physical_count?: number | null
+  memory_total_bytes?: number | null
+  memory_used_bytes?: number | null
+  disk_total_bytes?: number | null
+  disk_used_bytes?: number | null
   last_push_at: string | null
   last_heartbeat_at: string | null
   wal_snapshots: number

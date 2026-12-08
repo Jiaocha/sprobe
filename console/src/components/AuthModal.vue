@@ -48,7 +48,9 @@ async function handleUnlock() {
   try {
     const success = await auth.login(passwordInput.value)
     if (!success) {
-      errorMessage.value = '密码错误，请重新输入（默认口令: sprobe2026）'
+      errorMessage.value = auth.allowDefaultHint
+        ? `密码错误，请重新输入（默认口令: ${DEFAULT_ADMIN_PASSWORD}）`
+        : '管理员密码不正确，请重新输入'
     }
   } catch (err: unknown) {
     errorMessage.value = err instanceof Error ? err.message : '验证失败'
@@ -125,8 +127,11 @@ async function handleUnlock() {
           </div>
         </div>
 
-        <!-- 演示提示一键填入 -->
-        <div class="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
+        <!-- 仅未自定义密码时显示初始演示口令提示 -->
+        <div
+          v-if="auth.allowDefaultHint"
+          class="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs"
+        >
           <div class="text-slate-600 dark:text-slate-400">
             <span>默认演示口令: </span>
             <code class="font-mono font-semibold text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-950/60 px-1 py-0.5 rounded">

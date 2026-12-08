@@ -687,3 +687,168 @@ test('TC-EDG-005: worker aggregates IP, CPU cores, memory & deduplicated disk ca
   assert.equal(loopNode.console.ip_address, null)
   assert.equal(loopNode.console.ip_masked, false)
 })
+
+test('TC-EDG-006: admin password change rotates session tokens and GET /api/settings strips guest secrets', async () => {
+  const db = createMockD1()
+  const d1Env = { ...TEST_ENV, DB: db }
+
+  // 1. Admin saves full settings including secret tokens & guestPolicy
+  const saveRes = await worker.fetch(
+    new Request('https://example.test/api/settings', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${TEST_ENV.ADMIN_PASSWORD}`,
+      },
+      body: JSON.stringify({
+        siteTitle: 'Public Safe Title',
+        siteSubtitle: 'Safe Subtitle',
+        defaultView: 'table',
+        refreshInterval: 10,
+        serverEndpoint: 'https://sprobe-console.pages.dev/api/v1/ingest',
+        globalToken: 'super-secret-ingest-token',
+        alertThresholds: { cpuRatio: 90, memRatio: 95, diskRatio: 90, trafficRatio: 80 },
+        notifications: {
+          telegramEnabled: true,
+          telegramBotToken: '123456:secret-tg-token',
+          telegramChatId: '998877',
+          webhookEnabled: true,
+          webhookUrl: 'https://hooks.example.test/secret',
+        },
+        guestPolicy: { hideNodeIp: true, hideInternalMetrics: true, hideOfflineNodes: true },
+      }),
+    }),
+    d1Env
+  )
+  assert.equal(saveRes.status, 200)
+
+  // 2. Guest GET /api/settings only sees public display fields & guestPolicy, zero secrets
+  const guestSettingsRes = await worker.fetch(new Request('https://example.test/api/settings'), d1Env)
+  assert.equal(guestSettingsRes.status, 200)
+  const guestSettings = (await guestSettingsRes.json()) as Record<string, unknown>
+  assert.equal(guestSettings.siteTitle, 'Public Safe Title')
+  assert.equal(guestSettings.globalToken, undefined)
+  assert.equal(guestSettings.serverEndpoint, undefined)
+  assert.equal(guestSettings.notifications, undefined)
+  assert.equal(guestSettings.alertThresholds, undefined)
+  assert.deepEqual(guestSettings.guestPolicy, {
+    hideNodeIp: true,
+    hideInternalMetrics: true,
+    hideOfflineNodes: true,
+  })
+  assert.equal(guestSettings.passwordCustomized, false)
+
+  // 3. Authenticated GET /api/settings preserves full config
+  const adminSettingsRes = await worker.fetch(
+    new Request('https://example.test/api/settings', {
+      headers: { Authorization: `Bearer ${TEST_ENV.ADMIN_PASSWORD}` },
+    }),
+    d1Env
+  )
+  assert.equal(adminSettingsRes.status, 200)
+  const adminSettings = (await adminSettingsRes.json()) as {
+    globalToken: string
+    notifications: { telegramBotToken: string }
+  }
+  assert.equal(adminSettings.globalToken, 'super-secret-ingest-token')
+  assert.equal(adminSettings.notifications.telegramBotToken, '123456:secret-tg-token')
+
+  // 4. Reject password change with wrong current password or too-short new password
+  const badLen = await worker.fetch(
+    new Request('https://example.test/api/auth/password', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${TEST_ENV.ADMIN_PASSWORD}`,
+      },
+      body: JSON.stringify({ current_password: TEST_ENV.ADMIN_PASSWORD, new_password: '123' }),
+    }),
+    d1Env
+  )
+  assert.equal(badLen.status, 422)
+
+  const badCurrent = await worker.fetch(
+    new Request('https://example.test/api/auth/password', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${TEST_ENV.ADMIN_PASSWORD}`,
+      },
+      body: JSON.stringify({ current_password: 'wrong-pass', new_password: 'new-strong-password' }),
+    }),
+    d1Env
+  )
+  assert.equal(badCurrent.status, 401)
+
+  // 5. Successful password change stores PBKDF2 hash in D1 and rotates session token
+  const changeOk = await worker.fetch(
+    new Request('https://example.test/api/auth/password', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${TEST_ENV.ADMIN_PASSWORD}`,
+      },
+      body: JSON.stringify({
+        current_password: TEST_ENV.ADMIN_PASSWORD,
+        new_password: 'new-strong-password',
+      }),
+    }),
+    d1Env
+  )
+  assert.equal(changeOk.status, 200)
+  const changeJson = (await changeOk.json()) as { success: boolean; token: string; password_customized: boolean }
+  assert.equal(changeJson.success, true)
+  assert.equal(changeJson.password_customized, true)
+  assert.ok(changeJson.token.startsWith('sp1.'))
+  assert.ok(db.appSettings.has('admin_auth'))
+
+  // 6. Old default password & old bearer token are rejected; new password + rotated session token work
+  const oldVerify = await worker.fetch(
+    new Request('https://example.test/api/auth/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: TEST_ENV.ADMIN_PASSWORD }),
+    }),
+    d1Env
+  )
+  assert.equal(oldVerify.status, 401)
+
+  const oldBearer = await worker.fetch(
+    new Request('https://example.test/api/readonly/overview?view=full', {
+      headers: { Authorization: `Bearer ${TEST_ENV.ADMIN_PASSWORD}` },
+    }),
+    d1Env
+  )
+  assert.equal(oldBearer.status, 401)
+
+  const newSessionOv = await worker.fetch(
+    new Request('https://example.test/api/readonly/overview?view=full', {
+      headers: { Authorization: `Bearer ${changeJson.token}` },
+    }),
+    d1Env
+  )
+  assert.equal(newSessionOv.status, 200)
+
+  const newVerify = await worker.fetch(
+    new Request('https://example.test/api/auth/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'new-strong-password' }),
+    }),
+    d1Env
+  )
+  assert.equal(newVerify.status, 200)
+  const newVerifyJson = (await newVerify.json()) as {
+    success: boolean
+    token: string
+    allow_default_hint: boolean
+  }
+  assert.equal(newVerifyJson.success, true)
+  assert.equal(newVerifyJson.allow_default_hint, false)
+  assert.ok(newVerifyJson.token.startsWith('sp1.'))
+
+  const statusRes = await worker.fetch(new Request('https://example.test/api/auth/status'), d1Env)
+  const statusJson = (await statusRes.json()) as { password_customized: boolean; allow_default_hint: boolean }
+  assert.equal(statusJson.password_customized, true)
+  assert.equal(statusJson.allow_default_hint, false)
+})

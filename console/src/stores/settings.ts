@@ -5,6 +5,12 @@ import { useAuthStore } from './auth'
 
 const SETTINGS_STORAGE_KEY = 'sprobe_site_settings'
 
+export interface GuestPolicy {
+  hideNodeIp: boolean
+  hideInternalMetrics: boolean
+  hideOfflineNodes: boolean
+}
+
 export interface SiteSettings {
   siteTitle: string
   siteSubtitle: string
@@ -25,6 +31,7 @@ export interface SiteSettings {
     webhookEnabled: boolean
     webhookUrl: string
   }
+  guestPolicy: GuestPolicy
 }
 
 export const defaultSettings: SiteSettings = {
@@ -47,6 +54,11 @@ export const defaultSettings: SiteSettings = {
     webhookEnabled: false,
     webhookUrl: '',
   },
+  guestPolicy: {
+    hideNodeIp: false,
+    hideInternalMetrics: true,
+    hideOfflineNodes: false,
+  },
 }
 
 const LEGACY_PLACEHOLDER_HOST = 'monitor.example.com'
@@ -62,29 +74,58 @@ export function resolveServerEndpoint(raw?: string | null): string {
   return defaultSettings.serverEndpoint
 }
 
+function mergeSiteSettings(base: SiteSettings, raw?: Partial<SiteSettings> | null): SiteSettings {
+  const src = raw || {}
+  const gp = src.guestPolicy || ({} as Partial<GuestPolicy>)
+  const merged: SiteSettings = {
+    ...base,
+    ...src,
+    alertThresholds: { ...base.alertThresholds, ...(src.alertThresholds || {}) },
+    notifications: { ...base.notifications, ...(src.notifications || {}) },
+    guestPolicy: {
+      hideNodeIp: Boolean(gp.hideNodeIp ?? base.guestPolicy.hideNodeIp),
+      hideInternalMetrics: (gp.hideInternalMetrics ?? base.guestPolicy.hideInternalMetrics) !== false,
+      hideOfflineNodes: Boolean(gp.hideOfflineNodes ?? base.guestPolicy.hideOfflineNodes),
+    },
+  }
+  merged.serverEndpoint = resolveServerEndpoint(merged.serverEndpoint)
+  return merged
+}
+
 function loadLocalSettings(): SiteSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY)
     if (raw) {
-      const merged = { ...defaultSettings, ...JSON.parse(raw) }
-      merged.serverEndpoint = resolveServerEndpoint(merged.serverEndpoint)
-      return merged
+      return mergeSiteSettings(defaultSettings, JSON.parse(raw) as Partial<SiteSettings>)
     }
   } catch (_) {}
-  return { ...defaultSettings, serverEndpoint: resolveServerEndpoint() }
+  return mergeSiteSettings(defaultSettings)
+}
+
+type RemoteSettingsPayload = Partial<SiteSettings> & {
+  passwordCustomized?: boolean
+  allowDefaultHint?: boolean
 }
 
 export const useSettingsStore = defineStore('settings', () => {
   const settings = ref<SiteSettings>(loadLocalSettings())
 
-  async function syncFromServer() {
+  async function syncFromServer(explicitToken?: string | null) {
     try {
-      const remote = await fetchSettingsApi<SiteSettings>()
+      const auth = useAuthStore()
+      const activeToken = explicitToken !== undefined ? explicitToken : auth.token
+      const remote = await fetchSettingsApi<RemoteSettingsPayload>(activeToken)
       if (remote && Object.keys(remote).length > 0) {
-        const merged = { ...settings.value, ...remote }
-        merged.serverEndpoint = resolveServerEndpoint(merged.serverEndpoint)
+        auth.setAuthMeta({
+          passwordCustomized: remote.passwordCustomized,
+          allowDefaultHint: remote.allowDefaultHint,
+        })
+        const cleanRemote = { ...remote }
+        delete cleanRemote.passwordCustomized
+        delete cleanRemote.allowDefaultHint
+        const merged = mergeSiteSettings(settings.value, cleanRemote)
         settings.value = merged
-        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings.value))
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(merged))
       }
     } catch (_) {}
   }

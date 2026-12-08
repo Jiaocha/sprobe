@@ -18,6 +18,9 @@ const knownNodeIdsSet = new Set()
 const seenBatchIds = new Set()
 const lastAlertSentMap = new Map()
 let cachedSettings = null
+let cachedAdminAuth = null
+
+const ADMIN_PBKDF2_ITERATIONS = 20_000
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -52,16 +55,114 @@ function getExpectedAdminPassword(env) {
   return (env && env.ADMIN_PASSWORD) || 'sprobe2026'
 }
 
-function isAuthorizedAdmin(req, env) {
+function toHex(buf) {
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+function fromHex(hex) {
+  const clean = String(hex || '').trim()
+  if (!clean || clean.length % 2 !== 0) return new Uint8Array(0)
+  const bytes = new Uint8Array(clean.length / 2)
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16)
+  }
+  return bytes
+}
+
+function constantTimeEqual(a, b) {
+  const sa = String(a ?? '')
+  const sb = String(b ?? '')
+  if (sa.length !== sb.length) return false
+  let diff = 0
+  for (let i = 0; i < sa.length; i += 1) {
+    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i)
+  }
+  return diff === 0
+}
+
+async function derivePasswordHash(password, saltHex, iterations = ADMIN_PBKDF2_ITERATIONS) {
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  )
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: fromHex(saltHex),
+      iterations,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  )
+  return toHex(bits)
+}
+
+async function signAdminSessionToken(tokenSecretHex) {
+  const issuedAt = Date.now().toString(36)
+  const nonce = toHex(crypto.getRandomValues(new Uint8Array(8)))
+  const payload = `sp1.${issuedAt}.${nonce}`
+  const key = await crypto.subtle.importKey(
+    'raw',
+    fromHex(tokenSecretHex),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  )
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload))
+  return `${payload}.${toHex(sig)}`
+}
+
+async function verifyAdminSessionToken(token, tokenSecretHex) {
+  if (!token || !tokenSecretHex) return false
+  const parts = String(token).split('.')
+  if (parts.length !== 4 || parts[0] !== 'sp1') return false
+  const payload = `${parts[0]}.${parts[1]}.${parts[2]}`
+  const secretBytes = fromHex(tokenSecretHex)
+  if (secretBytes.length === 0) return false
+  const key = await crypto.subtle.importKey(
+    'raw',
+    secretBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  )
+  const expectedSig = toHex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)))
+  return constantTimeEqual(parts[3], expectedSig)
+}
+
+async function verifyPasswordMatch(inputPassword, env, adminAuth) {
+  if (typeof inputPassword !== 'string') return false
+  const trimmed = inputPassword.trim()
+  if (!trimmed) return false
+  if (adminAuth && adminAuth.password_hash && adminAuth.salt) {
+    const derived = await derivePasswordHash(
+      trimmed,
+      adminAuth.salt,
+      adminAuth.iterations || ADMIN_PBKDF2_ITERATIONS
+    )
+    return constantTimeEqual(derived, adminAuth.password_hash)
+  }
+  return constantTimeEqual(trimmed, getExpectedAdminPassword(env))
+}
+
+async function isAuthorizedAdmin(req, env, request, cache) {
   const authHeader = req.headers.get('Authorization') || ''
   if (!authHeader.startsWith('Bearer ')) return false
   const token = authHeader.slice(7).trim()
   if (!token) return false
-  return (
-    token === getExpectedAdminPassword(env) ||
-    (env && env.ADMIN_TOKEN && token === env.ADMIN_TOKEN) ||
-    (env && env.READONLY_TOKEN && token === env.READONLY_TOKEN)
-  )
+  if (env && env.ADMIN_TOKEN && constantTimeEqual(token, env.ADMIN_TOKEN)) return true
+  if (env && env.READONLY_TOKEN && constantTimeEqual(token, env.READONLY_TOKEN)) return true
+  const adminAuth = await loadAdminAuth(env, request || req, cache)
+  if (adminAuth && adminAuth.password_hash && adminAuth.token_secret) {
+    return verifyAdminSessionToken(token, adminAuth.token_secret)
+  }
+  return constantTimeEqual(token, getExpectedAdminPassword(env))
 }
 
 function filterLabels(labels, view) {
@@ -731,6 +832,76 @@ async function listAllMeta(env, request, cache) {
   return metaList
 }
 
+async function loadAdminAuth(env, request, cache) {
+  if (env && env.DB) {
+    try {
+      const row = await env.DB.prepare('SELECT value_json FROM app_settings WHERE id = ? LIMIT 1')
+        .bind('admin_auth')
+        .first()
+      if (row?.value_json) {
+        cachedAdminAuth = JSON.parse(row.value_json)
+        return cachedAdminAuth
+      }
+      cachedAdminAuth = null
+      return null
+    } catch (_) {}
+  }
+  if (cachedAdminAuth) return cachedAdminAuth
+  if (cache && request) {
+    try {
+      const authCacheUrl = new URL('/api/_cache/admin_auth', request.url)
+      const cached = await cache.match(authCacheUrl.toString())
+      if (cached) {
+        cachedAdminAuth = await cached.json()
+        return cachedAdminAuth
+      }
+    } catch (_) {}
+  }
+  return null
+}
+
+async function saveAdminAuth(env, request, cache, nextAuth) {
+  cachedAdminAuth = nextAuth
+  if (env && env.DB) {
+    try {
+      const nowIso = new Date().toISOString()
+      await env.DB.prepare(
+        'INSERT INTO app_settings (id, value_json, updated_at) VALUES (?, ?, ?) ' +
+          'ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at'
+      )
+        .bind('admin_auth', JSON.stringify(nextAuth), nowIso)
+        .run()
+    } catch (_) {}
+  }
+  if (cache && request) {
+    try {
+      const authCacheUrl = new URL('/api/_cache/admin_auth', request.url)
+      await cache.put(
+        authCacheUrl.toString(),
+        new Response(JSON.stringify(nextAuth), {
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=2592000' },
+        })
+      )
+    } catch (_) {}
+  }
+}
+
+function sanitizeSettingsForGuest(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  const gp = src.guestPolicy && typeof src.guestPolicy === 'object' ? src.guestPolicy : {}
+  return {
+    ...(typeof src.siteTitle === 'string' ? { siteTitle: src.siteTitle } : {}),
+    ...(typeof src.siteSubtitle === 'string' ? { siteSubtitle: src.siteSubtitle } : {}),
+    ...(src.defaultView === 'cards' || src.defaultView === 'table' ? { defaultView: src.defaultView } : {}),
+    ...(typeof src.refreshInterval === 'number' ? { refreshInterval: src.refreshInterval } : {}),
+    guestPolicy: {
+      hideNodeIp: Boolean(gp.hideNodeIp),
+      hideInternalMetrics: gp.hideInternalMetrics !== false,
+      hideOfflineNodes: Boolean(gp.hideOfflineNodes),
+    },
+  }
+}
+
 async function loadSettings(env, request, cache) {
   if (env && env.DB) {
     try {
@@ -1038,7 +1209,7 @@ export default {
     // 3. GET /api/readonly/overview (标准契约信封 + ETag 304)
     if (url.pathname === '/api/readonly/overview' && request.method === 'GET') {
       const requestedView = url.searchParams.get('view') === 'full' ? 'full' : 'public'
-      if (requestedView === 'full' && !isAuthorizedAdmin(request, env)) {
+      if (requestedView === 'full' && !(await isAuthorizedAdmin(request, env, request, cache))) {
         return errorRes(401, 'unauthorized', 'view=full 需要管理员认证')
       }
 
@@ -1149,7 +1320,7 @@ export default {
 
     // 4. GET / PATCH / DELETE /api/readonly/nodes/:id
     if (url.pathname.startsWith('/api/readonly/nodes/') && request.method === 'PATCH') {
-      if (!isAuthorizedAdmin(request, env)) {
+      if (!(await isAuthorizedAdmin(request, env, request, cache))) {
         return errorRes(401, 'unauthorized', '修改节点配置需要管理员鉴权')
       }
       const parts = url.pathname.split('/')
@@ -1228,7 +1399,7 @@ export default {
     }
 
     if (url.pathname.startsWith('/api/readonly/nodes/') && request.method === 'DELETE') {
-      if (!isAuthorizedAdmin(request, env)) {
+      if (!(await isAuthorizedAdmin(request, env, request, cache))) {
         return errorRes(401, 'unauthorized', '删除节点需要管理员鉴权')
       }
       const parts = url.pathname.split('/')
@@ -1248,7 +1419,7 @@ export default {
       }
 
       const requestedView = url.searchParams.get('view') === 'full' ? 'full' : 'public'
-      if (requestedView === 'full' && !isAuthorizedAdmin(request, env)) {
+      if (requestedView === 'full' && !(await isAuthorizedAdmin(request, env, request, cache))) {
         return errorRes(401, 'unauthorized', '完整快照视图需要管理员鉴权')
       }
 
@@ -1274,6 +1445,12 @@ export default {
             ...(requestedView === 'full' && Array.isArray(meta.host_ips) && meta.host_ips.length > 0
               ? { host_ips: meta.host_ips }
               : {}),
+            cpu_logical_count: meta.cpu_logical_count ?? snapshot.cpu?.logical_count ?? null,
+            cpu_physical_count: meta.cpu_physical_count ?? snapshot.cpu?.physical_count ?? null,
+            memory_total_bytes: meta.memory_total_bytes ?? snapshot.memory?.total_bytes ?? null,
+            memory_used_bytes: meta.memory_used_bytes ?? snapshot.memory?.used_bytes ?? null,
+            disk_total_bytes: meta.disk_total_bytes ?? null,
+            disk_used_bytes: meta.disk_used_bytes ?? null,
             last_push_at: meta.last_push_at || snapshot.collected_at || null,
             last_heartbeat_at: meta.last_heartbeat_at || null,
             wal_snapshots: meta.wal_snapshots || 0,
@@ -1285,13 +1462,38 @@ export default {
       )
     }
 
-    // 5. POST /api/auth/verify
+    // 5. GET /api/auth/status, POST /api/auth/verify, POST /api/auth/password
+    if (url.pathname === '/api/auth/status' && request.method === 'GET') {
+      const adminAuth = await loadAdminAuth(env, request, cache)
+      const customized = Boolean(adminAuth && adminAuth.password_hash)
+      const expected = getExpectedAdminPassword(env)
+      return jsonRes(
+        {
+          password_customized: customized,
+          allow_default_hint: !customized && expected === 'sprobe2026',
+        },
+        200,
+        { 'Cache-Control': 'no-store' }
+      )
+    }
+
     if (url.pathname === '/api/auth/verify' && request.method === 'POST') {
       try {
         const body = await request.json()
-        const expected = getExpectedAdminPassword(env)
-        if (body && typeof body.password === 'string' && body.password.trim() === expected) {
-          return jsonRes({ success: true, token: expected })
+        const adminAuth = await loadAdminAuth(env, request, cache)
+        const customized = Boolean(adminAuth && adminAuth.password_hash)
+        const ok = await verifyPasswordMatch(body?.password, env, adminAuth)
+        if (ok) {
+          const token =
+            customized && adminAuth.token_secret
+              ? await signAdminSessionToken(adminAuth.token_secret)
+              : getExpectedAdminPassword(env)
+          return jsonRes({
+            success: true,
+            token,
+            password_customized: customized,
+            allow_default_hint: !customized && getExpectedAdminPassword(env) === 'sprobe2026',
+          })
         }
         return jsonRes({ success: false, message: '管理员密码不正确' }, 401)
       } catch (err) {
@@ -1299,19 +1501,74 @@ export default {
       }
     }
 
+    if (url.pathname === '/api/auth/password' && request.method === 'POST') {
+      if (!(await isAuthorizedAdmin(request, env, request, cache))) {
+        return errorRes(401, 'unauthorized', '修改管理员密码需要先验证当前管理员权限。')
+      }
+      try {
+        const body = await request.json()
+        const currentPassword = typeof body?.current_password === 'string' ? body.current_password : ''
+        const newPasswordRaw = typeof body?.new_password === 'string' ? body.new_password : ''
+        const newPassword = newPasswordRaw.trim()
+        if (newPassword.length < 6 || newPassword.length > 128) {
+          return errorRes(422, 'validation_failed', '新密码长度需在 6 到 128 个字符之间（且不能包含首尾空白）')
+        }
+        if (newPassword !== newPasswordRaw) {
+          return errorRes(422, 'validation_failed', '新密码前后不能包含空格')
+        }
+        const adminAuth = await loadAdminAuth(env, request, cache)
+        const currentOk = await verifyPasswordMatch(currentPassword, env, adminAuth)
+        if (!currentOk) {
+          return errorRes(401, 'invalid_current_password', '当前密码不正确')
+        }
+        const saltHex = toHex(crypto.getRandomValues(new Uint8Array(16)))
+        const passwordHash = await derivePasswordHash(newPassword, saltHex, ADMIN_PBKDF2_ITERATIONS)
+        const tokenSecret = toHex(crypto.getRandomValues(new Uint8Array(32)))
+        const updatedAt = new Date().toISOString()
+        await saveAdminAuth(env, request, cache, {
+          algo: 'pbkdf2-sha256',
+          iterations: ADMIN_PBKDF2_ITERATIONS,
+          salt: saltHex,
+          password_hash: passwordHash,
+          token_secret: tokenSecret,
+          updated_at: updatedAt,
+        })
+        const nextToken = await signAdminSessionToken(tokenSecret)
+        return jsonRes({
+          success: true,
+          token: nextToken,
+          password_customized: true,
+          updated_at: updatedAt,
+        })
+      } catch (err) {
+        return errorRes(400, 'invalid_json', err.message || '密码修改请求解析失败')
+      }
+    }
+
     // 6. GET/POST /api/settings
     if (url.pathname === '/api/settings') {
       if (request.method === 'GET') {
         const cur = await loadSettings(env, request, cache)
-        return jsonRes(cur || {})
+        const adminAuth = await loadAdminAuth(env, request, cache)
+        const customized = Boolean(adminAuth && adminAuth.password_hash)
+        const metaFields = {
+          passwordCustomized: customized,
+          allowDefaultHint: !customized && getExpectedAdminPassword(env) === 'sprobe2026',
+        }
+        const isAdmin = await isAuthorizedAdmin(request, env, request, cache)
+        const payload = isAdmin ? { ...(cur || {}), ...metaFields } : { ...sanitizeSettingsForGuest(cur), ...metaFields }
+        return jsonRes(payload, 200, { 'Cache-Control': 'private, no-store', Vary: 'Authorization' })
       }
       if (request.method === 'POST') {
-        if (!isAuthorizedAdmin(request, env)) {
+        if (!(await isAuthorizedAdmin(request, env, request, cache))) {
           return errorRes(401, 'unauthorized', '安全设置已开启：请先验证管理员口令后再保存设置。')
         }
         try {
           const body = await request.json()
-          await saveSettings(env, request, cache, body)
+          const nextSettings = body && typeof body === 'object' ? { ...body } : {}
+          delete nextSettings.passwordCustomized
+          delete nextSettings.allowDefaultHint
+          await saveSettings(env, request, cache, nextSettings)
           return jsonRes({ status: 'ok' })
         } catch (err) {
           return errorRes(400, 'invalid_json', err.message || '设置解析失败')
@@ -1321,7 +1578,7 @@ export default {
 
     // 7. POST /api/alerts/test
     if (url.pathname === '/api/alerts/test' && request.method === 'POST') {
-      if (!isAuthorizedAdmin(request, env)) {
+      if (!(await isAuthorizedAdmin(request, env, request, cache))) {
         return errorRes(401, 'unauthorized', '安全设置已开启：测试告警需要管理员权限。')
       }
       try {

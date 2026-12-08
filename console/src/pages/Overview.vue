@@ -17,16 +17,26 @@ import {
 import type { NodeOverviewItem } from '../types/contract'
 import { useAuthStore } from '../stores/auth'
 import { useNodesStore, type NodeFormData } from '../stores/nodes'
+import { useSettingsStore } from '../stores/settings'
 import { usePolling } from '../composables/usePolling'
-import DemoBanner from '../components/DemoBanner.vue'
 import NodeCard from '../components/NodeCard.vue'
 
+const DemoBanner = defineAsyncComponent(() => import('../components/DemoBanner.vue'))
 const NodeTable = defineAsyncComponent(() => import('../components/NodeTable.vue'))
 const ServerModal = defineAsyncComponent(() => import('../components/ServerModal.vue'))
 
 const router = useRouter()
 const auth = useAuthStore()
 const store = useNodesStore()
+const settingsStore = useSettingsStore()
+
+const hideNodeIp = computed(() => !auth.isAdmin && Boolean(settingsStore.settings.guestPolicy?.hideNodeIp))
+const visibleBaseNodes = computed(() => {
+  if (!auth.isAdmin && settingsStore.settings.guestPolicy?.hideOfflineNodes) {
+    return store.nodes.filter((n) => n.is_online)
+  }
+  return store.nodes
+})
 
 const searchQuery = ref('')
 const selectedOs = ref('all')
@@ -48,11 +58,11 @@ watch(
   }
 )
 
-const osList = computed(() => Array.from(new Set(store.nodes.map((n) => n.os))).sort())
+const osList = computed(() => Array.from(new Set(visibleBaseNodes.value.map((n) => n.os))).sort())
 
 const filteredNodes = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  return store.nodes.filter((n) => {
+  return visibleBaseNodes.value.filter((n) => {
     if (selectedOs.value !== 'all' && n.os !== selectedOs.value) return false
     if (selectedStatus.value === 'online' && !n.is_online) return false
     if (selectedStatus.value === 'offline' && n.is_online) return false
@@ -64,15 +74,15 @@ const filteredNodes = computed(() => {
     return (
       (n.display_name || '').toLowerCase().includes(q) ||
       (n.hostname || '').toLowerCase().includes(q) ||
-      (n.ip_address || '').toLowerCase().includes(q) ||
-      n.agent_id.toLowerCase().includes(q) ||
+      (!hideNodeIp.value && (n.ip_address || '').toLowerCase().includes(q)) ||
+      (auth.isAdmin && n.agent_id.toLowerCase().includes(q)) ||
       labelsText.includes(q)
     )
   })
 })
 
 const metricsSummary = computed(() => {
-  const list = store.nodes
+  const list = visibleBaseNodes.value
   return {
     total: list.length,
     online: list.filter((n) => n.is_online).length,
@@ -132,7 +142,7 @@ function confirmDeleteNode() {
 
 <template>
   <div class="space-y-6">
-    <DemoBanner />
+    <DemoBanner v-if="store.isDemoMode || store.errorState" />
 
     <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <div>
@@ -176,6 +186,7 @@ function confirmDeleteNode() {
         </button>
 
         <button
+          v-if="auth.isAdmin"
           @click="openAddModal"
           class="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 cursor-pointer"
         >
@@ -223,7 +234,7 @@ function confirmDeleteNode() {
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="检索主机名、ID、区域或分组标签..."
+          :placeholder="auth.isAdmin ? '检索主机名、ID、IP、区域或分组标签...' : '检索节点名称、区域或标签...'"
           class="w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs focus:border-brand-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900"
         />
       </div>
@@ -253,6 +264,8 @@ function confirmDeleteNode() {
           :key="node.agent_id"
           :node="node"
           :is-demo="store.isDemoMode"
+          :is-admin="auth.isAdmin"
+          :hide-ip="hideNodeIp"
           @select="(id) => router.push(`/nodes/${id}`)"
           @edit="openEditModal"
           @delete="requestDeleteNode"
@@ -262,6 +275,8 @@ function confirmDeleteNode() {
         v-else
         :nodes="filteredNodes"
         :is-demo="store.isDemoMode"
+        :is-admin="auth.isAdmin"
+        :hide-ip="hideNodeIp"
         @select="(id) => router.push(`/nodes/${id}`)"
         @edit="openEditModal"
         @delete="requestDeleteNode"
@@ -274,30 +289,35 @@ function confirmDeleteNode() {
     >
       <Server class="mx-auto h-10 w-10 text-slate-300 dark:text-slate-600 mb-3" />
       <h3 class="text-sm font-semibold text-slate-800 dark:text-slate-200">
-        {{ store.nodes.length === 0 ? '暂无真实探针节点上报' : '没有符合筛选条件的节点' }}
+        {{ visibleBaseNodes.length === 0 ? (auth.isAdmin ? '暂无真实探针节点上报' : '暂无在线监控节点') : '没有符合筛选条件的节点' }}
       </h3>
-      <p class="mt-1 text-xs text-slate-500">
-        请部署 Sprobe Agent 指向当前站点 <code class="font-mono">/api/v1/ingest</code>，或显式切换演示数据集体验控制台界面。
+      <template v-if="auth.isAdmin">
+        <p class="mt-1 text-xs text-slate-500">
+          请部署 Sprobe Agent 指向当前站点 <code class="font-mono">/api/v1/ingest</code>，或显式切换演示数据集体验控制台界面。
+        </p>
+        <div class="mt-4 flex justify-center gap-3">
+          <button
+            @click="openAddModal"
+            class="rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 cursor-pointer"
+          >
+            查看安装指令
+          </button>
+          <button
+            v-if="!store.isDemoMode"
+            @click="store.enableDemoMode()"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200 cursor-pointer"
+          >
+            <FlaskConical class="h-3.5 w-3.5" /> 加载演示数据体验
+          </button>
+        </div>
+      </template>
+      <p v-else class="mt-1 text-xs text-slate-500">
+        {{ visibleBaseNodes.length === 0 ? '当前暂无公开可见的监控节点数据，请稍后刷新查看。' : '请尝试调整筛选条件或清空关键词。' }}
       </p>
-      <div class="mt-4 flex justify-center gap-3">
-        <button
-          @click="openAddModal"
-          class="rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 cursor-pointer"
-        >
-          查看安装指令
-        </button>
-        <button
-          v-if="!store.isDemoMode"
-          @click="store.enableDemoMode()"
-          class="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200 cursor-pointer"
-        >
-          <FlaskConical class="h-3.5 w-3.5" /> 加载演示数据体验
-        </button>
-      </div>
     </div>
 
     <ServerModal
-      v-if="isModalOpen"
+      v-if="auth.isAdmin && isModalOpen"
       :is-open="isModalOpen"
       :mode="modalMode"
       :initial-data="editingNode"

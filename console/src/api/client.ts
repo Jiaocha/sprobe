@@ -100,7 +100,14 @@ export async function fetchNodeDetailApi(
   return JSON.parse(text) as NodeDetailResponse
 }
 
-export async function verifyAdminApi(password: string): Promise<boolean> {
+export interface VerifyAdminResult {
+  success: boolean
+  token?: string
+  password_customized?: boolean
+  allow_default_hint?: boolean
+}
+
+export async function verifyAdminApi(password: string): Promise<VerifyAdminResult> {
   const res = await fetch('/api/auth/verify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -108,16 +115,47 @@ export async function verifyAdminApi(password: string): Promise<boolean> {
   })
   if (res.ok) {
     const data = await res.json()
-    return Boolean(data?.success)
+    return {
+      success: Boolean(data?.success),
+      token: typeof data?.token === 'string' ? data.token : undefined,
+      password_customized: typeof data?.password_customized === 'boolean' ? data.password_customized : undefined,
+      allow_default_hint: typeof data?.allow_default_hint === 'boolean' ? data.allow_default_hint : undefined,
+    }
   }
   if (res.status === 401) {
-    return false
+    return { success: false }
   }
   throw await parseErrorResponse(res)
 }
 
-export async function fetchSettingsApi<T>(): Promise<Partial<T> | null> {
-  const res = await fetch('/api/settings')
+export async function changePasswordApi(
+  currentPassword: string,
+  newPassword: string,
+  token: string
+): Promise<{ success: boolean; token: string; updated_at?: string }> {
+  const res = await fetch('/api/auth/password', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
+  })
+  if (!res.ok) {
+    throw await parseErrorResponse(res)
+  }
+  return (await res.json()) as { success: boolean; token: string; updated_at?: string }
+}
+
+export async function fetchSettingsApi<T>(token?: string | null): Promise<Partial<T> | null> {
+  const headers: Record<string, string> = {}
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+  const res = await fetch('/api/settings', { headers })
   if (!res.ok) return null
   const text = await res.text()
   if (text.trim().startsWith('<')) return null
