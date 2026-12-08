@@ -164,10 +164,10 @@ impl LinuxProcessCollector {
             let name_str = file_name.to_string_lossy();
             if name_str.chars().all(|c| c.is_ascii_digit()) {
                 let stat_path = entry.path().join("stat");
-                if let Ok(content) = std::fs::read_to_string(&stat_path) {
-                    if let Some(proc_stat) = parse_proc_pid_stat(&content) {
-                        raw_list.push(proc_stat);
-                    }
+                if let Ok(content) = std::fs::read_to_string(&stat_path)
+                    && let Some(proc_stat) = parse_proc_pid_stat(&content)
+                {
+                    raw_list.push(proc_stat);
                 }
             }
         }
