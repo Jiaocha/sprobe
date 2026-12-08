@@ -2,23 +2,20 @@
 import { ref, computed, defineAsyncComponent, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  Activity,
-  AlertTriangle,
   FlaskConical,
   LayoutGrid,
   List,
   Plus,
-  Radio,
   RefreshCw,
   Search,
   Server,
-  WifiOff,
 } from 'lucide-vue-next'
 import type { NodeOverviewItem } from '../types/contract'
 import { useAuthStore } from '../stores/auth'
 import { useNodesStore, type NodeFormData } from '../stores/nodes'
 import { useSettingsStore } from '../stores/settings'
 import { usePolling } from '../composables/usePolling'
+import { formatBytes, formatSpeed } from '../utils/format'
 import NodeCard from '../components/NodeCard.vue'
 
 const DemoBanner = defineAsyncComponent(() => import('../components/DemoBanner.vue'))
@@ -88,6 +85,10 @@ const metricsSummary = computed(() => {
     online: list.filter((n) => n.is_online).length,
     degraded: list.filter((n) => n.health_status === 'degraded' || n.health_status === 'critical').length,
     offline: list.filter((n) => !n.is_online).length,
+    cores: list.reduce((acc, n) => acc + (n.cpu_logical_count || 0), 0),
+    memBytes: list.reduce((acc, n) => acc + (n.memory_total_bytes || 0), 0),
+    diskBytes: list.reduce((acc, n) => acc + (n.disk_total_bytes || 0), 0),
+    rxBps: list.reduce((acc, n) => acc + (n.is_online ? n.network_rx_bytes_per_sec || 0 : 0), 0),
   }
 })
 
@@ -141,124 +142,105 @@ function confirmDeleteNode() {
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="space-y-3">
     <DemoBanner v-if="store.isDemoMode || store.errorState" />
 
-    <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <div class="flex items-center gap-2.5">
-          <h1 class="text-xl font-bold tracking-tight">集群状态总览</h1>
+    <!-- 单行紧凑态势汇总 + 筛选与操作工具条（确保一屏直达节点网格） -->
+    <section class="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm dark:border-slate-800 dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
+        <span class="inline-flex items-center gap-1.5 font-sans text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100">
           <span
-            v-if="store.isLive && !store.isDemoMode"
-            class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400"
-          >
-            <Radio class="h-3 w-3 animate-pulse" /> 实时采集
-          </span>
-        </div>
-        <p class="mt-1 text-xs text-slate-500">
-          轻量高性能跨平台探针集群 • 10s 自动刷新（后台自动暂停）
-        </p>
+            class="h-2 w-2 rounded-full"
+            :class="store.isLive && !store.isDemoMode ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'"
+          ></span>
+          集群态势
+        </span>
+        <span class="text-slate-500">
+          在线 <strong class="text-emerald-600 dark:text-emerald-400">{{ metricsSummary.online }}</strong>/{{ metricsSummary.total }}
+        </span>
+        <span v-if="metricsSummary.degraded > 0" class="text-slate-500">
+          告警 <strong class="text-amber-600 dark:text-amber-400">{{ metricsSummary.degraded }}</strong>
+        </span>
+        <span v-if="metricsSummary.offline > 0" class="text-slate-500">
+          离线 <strong class="text-slate-600 dark:text-slate-300">{{ metricsSummary.offline }}</strong>
+        </span>
+        <span v-if="metricsSummary.cores > 0" class="hidden sm:inline text-slate-500">
+          算力 <strong class="text-slate-800 dark:text-slate-200">{{ metricsSummary.cores }}核 · {{ formatBytes(metricsSummary.memBytes) }} · {{ formatBytes(metricsSummary.diskBytes) }}</strong>
+        </span>
+        <span v-if="metricsSummary.rxBps > 0" class="hidden lg:inline text-slate-500">
+          下行 <strong class="text-sky-600 dark:text-sky-400">{{ formatSpeed(metricsSummary.rxBps) }}</strong>
+        </span>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2">
-        <div class="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <div class="relative">
+          <Search class="absolute left-2.5 top-1.5 h-3.5 w-3.5 text-slate-400" />
+          <input
+            v-model="searchQuery"
+            type="text"
+            :placeholder="auth.isAdmin ? '检索主机/IP/标签...' : '筛选节点/区域...'"
+            class="w-36 sm:w-44 rounded-lg border border-slate-200 bg-slate-50 pl-7 pr-2.5 py-1 text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800"
+          />
+        </div>
+
+        <select
+          v-if="osList.length > 1"
+          v-model="selectedOs"
+          class="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+        >
+          <option value="all">全部平台</option>
+          <option v-for="os in osList" :key="os" :value="os">{{ os }}</option>
+        </select>
+
+        <select
+          v-model="selectedStatus"
+          class="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+        >
+          <option value="all">全部状态</option>
+          <option value="online">在线</option>
+          <option value="offline">离线</option>
+          <option value="degraded">告警</option>
+        </select>
+
+        <div class="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-800">
           <button
             @click="store.setViewMode('cards')"
-            class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer"
-            :class="store.viewMode === 'cards' ? 'bg-brand-50 text-brand-700 dark:bg-brand-950 dark:text-brand-300' : 'text-slate-500'"
+            class="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium transition-colors cursor-pointer"
+            :class="store.viewMode === 'cards' ? 'bg-brand-600 text-white' : 'text-slate-500'"
           >
-            <LayoutGrid class="h-3.5 w-3.5" /> 卡片
+            <LayoutGrid class="h-3 w-3" /> 卡片
           </button>
           <button
             @click="store.setViewMode('table')"
-            class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer"
-            :class="store.viewMode === 'table' ? 'bg-brand-50 text-brand-700 dark:bg-brand-950 dark:text-brand-300' : 'text-slate-500'"
+            class="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium transition-colors cursor-pointer"
+            :class="store.viewMode === 'table' ? 'bg-brand-600 text-white' : 'text-slate-500'"
           >
-            <List class="h-3.5 w-3.5" /> 表格
+            <List class="h-3 w-3" /> 表格
           </button>
         </div>
 
         <button
           @click="refresh()"
-          class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+          class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+          title="立即刷新"
         >
-          <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': store.isLoading }" /> 刷新
+          <RefreshCw class="h-3 w-3" :class="{ 'animate-spin': store.isLoading }" />
+          <span class="hidden sm:inline">刷新</span>
         </button>
 
         <button
           v-if="auth.isAdmin"
           @click="openAddModal"
-          class="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 cursor-pointer"
+          class="inline-flex items-center gap-1 rounded-lg bg-brand-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-700 cursor-pointer"
         >
-          <Plus class="h-3.5 w-3.5" /> 接入节点
+          <Plus class="h-3.5 w-3.5" /> 接入
         </button>
       </div>
-    </div>
-
-    <!-- KPI 汇总卡 -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-      <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 flex items-center justify-between">
-        <div>
-          <p class="text-xs text-slate-500">节点总数</p>
-          <p class="mt-1 text-2xl font-bold font-mono">{{ metricsSummary.total }}</p>
-        </div>
-        <Server class="h-7 w-7 text-slate-300 dark:text-slate-700" />
-      </div>
-      <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 flex items-center justify-between">
-        <div>
-          <p class="text-xs text-slate-500">在线运行</p>
-          <p class="mt-1 text-2xl font-bold font-mono text-emerald-600">{{ metricsSummary.online }}</p>
-        </div>
-        <Activity class="h-7 w-7 text-emerald-200 dark:text-emerald-900" />
-      </div>
-      <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 flex items-center justify-between">
-        <div>
-          <p class="text-xs text-slate-500">健康告警</p>
-          <p class="mt-1 text-2xl font-bold font-mono text-amber-600">{{ metricsSummary.degraded }}</p>
-        </div>
-        <AlertTriangle class="h-7 w-7 text-amber-200 dark:text-amber-900" />
-      </div>
-      <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 flex items-center justify-between">
-        <div>
-          <p class="text-xs text-slate-500">失联离线</p>
-          <p class="mt-1 text-2xl font-bold font-mono text-slate-500">{{ metricsSummary.offline }}</p>
-        </div>
-        <WifiOff class="h-7 w-7 text-slate-200 dark:text-slate-800" />
-      </div>
-    </div>
-
-    <!-- 搜索筛选栏 -->
-    <div class="flex flex-col sm:flex-row gap-3">
-      <div class="relative flex-1">
-        <Search class="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-        <input
-          v-model="searchQuery"
-          type="text"
-          :placeholder="auth.isAdmin ? '检索主机名、ID、IP、区域或分组标签...' : '检索节点名称、区域或标签...'"
-          class="w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs focus:border-brand-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900"
-        />
-      </div>
-      <select
-        v-model="selectedOs"
-        class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900"
-      >
-        <option value="all">全部平台</option>
-        <option v-for="os in osList" :key="os" :value="os">{{ os }}</option>
-      </select>
-      <select
-        v-model="selectedStatus"
-        class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900"
-      >
-        <option value="all">全部状态</option>
-        <option value="online">在线</option>
-        <option value="offline">离线</option>
-        <option value="degraded">告警/降级</option>
-      </select>
-    </div>
+    </section>
 
     <!-- 节点列表 / 空态引导（绝不静默伪造 mock 节点） -->
     <div v-if="filteredNodes.length > 0">
-      <div v-if="store.viewMode === 'cards'" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div v-if="store.viewMode === 'cards'" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         <NodeCard
           v-for="node in filteredNodes"
           :key="node.agent_id"

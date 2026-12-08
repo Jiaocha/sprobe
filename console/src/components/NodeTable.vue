@@ -23,14 +23,14 @@ const emit = defineEmits<{
       <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-xs">
         <thead class="bg-slate-50 dark:bg-slate-800/60 text-slate-500">
           <tr>
-            <th class="px-4 py-3 text-left font-semibold">节点</th>
-            <th class="px-4 py-3 text-left font-semibold">状态</th>
-            <th class="px-4 py-3 text-right font-semibold">CPU</th>
-            <th class="px-4 py-3 text-right font-semibold">内存</th>
-            <th class="px-4 py-3 text-right font-semibold">磁盘</th>
-            <th class="px-4 py-3 text-right font-semibold">负载 1m</th>
-            <th class="px-4 py-3 text-right font-semibold">下行 / 上行</th>
-            <th v-if="isAdmin" class="px-4 py-3 text-right font-semibold">操作</th>
+            <th class="px-3 py-2 text-left font-semibold">节点</th>
+            <th class="px-3 py-2 text-left font-semibold">状态</th>
+            <th class="px-3 py-2 text-right font-semibold">CPU</th>
+            <th class="px-3 py-2 text-right font-semibold">内存</th>
+            <th class="px-3 py-2 text-right font-semibold">磁盘</th>
+            <th class="px-3 py-2 text-right font-semibold">负载 1m</th>
+            <th class="px-3 py-2 text-right font-semibold">下行 / 上行</th>
+            <th v-if="isAdmin" class="px-3 py-2 text-right font-semibold">操作</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
@@ -40,21 +40,19 @@ const emit = defineEmits<{
             @click="emit('select', n.agent_id)"
             class="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
           >
-            <td class="px-4 py-3 font-medium">
+            <td class="px-3 py-2 font-medium whitespace-nowrap">
               <div class="flex items-center gap-2">
                 <span>{{ getRegionBadge(n.labels).flag }}</span>
                 <div>
-                  <div class="font-semibold text-slate-900 dark:text-slate-100">
-                    {{ n.display_name || n.hostname }}
-                    <span v-if="isDemo" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-950 dark:text-amber-300">演示</span>
-                  </div>
-                  <div class="text-[11px] font-mono text-slate-400 truncate max-w-[220px]">
+                  <span class="font-semibold text-slate-900 dark:text-slate-100">{{ n.display_name || n.hostname }}</span>
+                  <span v-if="isDemo" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-950 dark:text-amber-300">演示</span>
+                  <span class="ml-1.5 text-[11px] font-mono text-slate-400">
                     {{ n.os }}/{{ n.arch }}{{ n.ip_address && !hideIp ? ` · ${n.ip_address}` : '' }}
-                  </div>
+                  </span>
                 </div>
               </div>
             </td>
-            <td class="px-4 py-3">
+            <td class="px-3 py-2 whitespace-nowrap">
               <span
                 class="inline-flex rounded-full px-2 py-0.5 font-semibold"
                 :class="!n.is_online
@@ -68,25 +66,22 @@ const emit = defineEmits<{
                 {{ !n.is_online ? '离线' : n.health_status }}
               </span>
             </td>
-            <td class="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
-              <div>{{ formatRatio(n.cpu_usage_ratio) }}</div>
-              <div v-if="n.cpu_logical_count" class="text-[11px] text-slate-400">{{ n.cpu_logical_count }} 核</div>
+            <td class="px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+              {{ formatRatio(n.cpu_usage_ratio) }}<span v-if="n.cpu_logical_count" class="text-[11px] text-slate-400"> · {{ n.cpu_logical_count }}C</span>
             </td>
-            <td class="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
-              <div>{{ formatRatio(n.memory_usage_ratio) }}</div>
-              <div v-if="n.memory_total_bytes" class="text-[11px] text-slate-400">{{ formatBytes(n.memory_used_bytes) }} / {{ formatBytes(n.memory_total_bytes) }}</div>
+            <td class="px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+              {{ formatRatio(n.memory_usage_ratio) }}<span v-if="n.memory_total_bytes" class="text-[11px] text-slate-400"> · {{ formatBytes(n.memory_used_bytes) }}/{{ formatBytes(n.memory_total_bytes) }}</span>
             </td>
-            <td class="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
-              <div>{{ formatRatio(n.disk_usage_ratio) }}</div>
-              <div v-if="n.disk_total_bytes" class="text-[11px] text-slate-400">{{ formatBytes(n.disk_used_bytes) }} / {{ formatBytes(n.disk_total_bytes) }}</div>
+            <td class="px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+              {{ formatRatio(n.disk_usage_ratio) }}<span v-if="n.disk_total_bytes" class="text-[11px] text-slate-400"> · {{ formatBytes(n.disk_used_bytes) }}/{{ formatBytes(n.disk_total_bytes) }}</span>
             </td>
-            <td class="px-4 py-3 text-right font-mono">{{ n.load_1m !== null ? n.load_1m.toFixed(2) : '—' }}</td>
-            <td class="px-4 py-3 text-right font-mono whitespace-nowrap">
+            <td class="px-3 py-2 text-right font-mono tabular-nums">{{ n.load_1m !== null ? n.load_1m.toFixed(2) : '—' }}</td>
+            <td class="px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap">
               <span class="text-sky-600 dark:text-sky-400">{{ formatSpeed(n.network_rx_bytes_per_sec) }}</span>
               <span class="text-slate-400 mx-1">/</span>
               <span class="text-emerald-600 dark:text-emerald-400">{{ formatSpeed(n.network_tx_bytes_per_sec) }}</span>
             </td>
-            <td v-if="isAdmin" class="px-4 py-3 text-right">
+            <td v-if="isAdmin" class="px-3 py-2 text-right whitespace-nowrap">
               <button
                 type="button"
                 @click="emit('edit', n, $event)"

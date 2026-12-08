@@ -181,245 +181,228 @@ function handleResetDemo() {
     </div>
   </div>
 
-  <div v-else class="space-y-6 max-w-4xl mx-auto pb-10">
-    <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 pb-5 dark:border-slate-800">
-      <div>
-        <div class="flex items-center space-x-2">
-          <Settings class="h-5 w-5 text-brand-600" />
-          <h1 class="text-xl font-bold tracking-tight">控制台与系统设置</h1>
-        </div>
-        <p class="text-xs text-slate-500 mt-1">
-          管理管理员密码、游客显示策略、上报端点、全局阈值与告警通知
-        </p>
+  <div v-else class="space-y-4 max-w-6xl mx-auto pb-4">
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+      <div class="flex items-center gap-2.5">
+        <Settings class="h-4 w-4 text-brand-600" />
+        <h1 class="text-base font-bold tracking-tight">控制台与系统设置</h1>
+        <span class="hidden sm:inline text-xs text-slate-500">· 密码安全、游客策略、接入端点与告警通知</span>
       </div>
 
-      <button
-        @click="handleSave"
-        class="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-500 cursor-pointer"
-      >
-        <Check v-if="isSaved" class="h-4 w-4 text-emerald-300" />
-        <Save v-else class="h-4 w-4" />
-        <span>{{ isSaved ? '已保存' : '保存设置' }}</span>
-      </button>
-    </div>
-
-    <div v-if="saveWarning" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-      已保存至本地浏览器；边缘同步提示：{{ saveWarning }}
-    </div>
-
-    <!-- 安全状态卡与修改密码 -->
-    <div class="rounded-xl border border-amber-200 bg-white p-5 dark:border-amber-900/60 dark:bg-slate-900 space-y-4">
-      <div class="flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <Shield class="h-4 w-4 text-amber-600" />
-          <h2 class="text-sm font-semibold">边缘管理安全模型</h2>
-        </div>
-        <div class="flex items-center gap-2">
-          <span class="text-xs font-medium text-emerald-600">管理员已验证</span>
-          <button
-            @click="auth.logout()"
-            class="rounded-lg border border-slate-200 px-3 py-1 text-xs dark:border-slate-700 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            锁定退出
-          </button>
-        </div>
+      <div class="flex items-center gap-2">
+        <span v-if="saveWarning" class="text-xs text-amber-600 dark:text-amber-300">本地已保存（{{ saveWarning }}）</span>
+        <button
+          @click="handleSave"
+          class="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-500 cursor-pointer"
+        >
+          <Check v-if="isSaved" class="h-3.5 w-3.5 text-emerald-300" />
+          <Save v-else class="h-3.5 w-3.5" />
+          <span>{{ isSaved ? '已保存' : '保存设置' }}</span>
+        </button>
       </div>
-      <p class="text-xs text-slate-500 leading-relaxed">
-        <template v-if="auth.allowDefaultHint">
-          当前仍在使用初始默认口令（<code class="font-mono">{{ DEFAULT_ADMIN_PASSWORD }}</code>），建议立即在下方修改为自定义强密码。
-        </template>
-        <template v-else>
-          管理员密码已受服务端哈希与 HMAC 会话令牌保护。修改密码后，旧会话凭证将在全网边缘节点立即失效。
-        </template>
-      </p>
+    </div>
 
-      <form @submit.prevent="handleChangePassword" class="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <!-- 1. 安全状态卡与修改密码 -->
+      <div class="rounded-xl border border-amber-200 bg-white p-4 dark:border-amber-900/60 dark:bg-slate-900 space-y-3">
         <div class="flex items-center justify-between">
-          <div class="flex items-center gap-2 text-xs font-semibold">
-            <KeyRound class="h-4 w-4 text-brand-600" />
-            <span>修改管理员密码</span>
+          <div class="flex items-center gap-2">
+            <Shield class="h-4 w-4 text-amber-600" />
+            <h2 class="text-sm font-semibold">边缘管理安全与修改密码</h2>
           </div>
-          <button
-            type="button"
-            @click="showPasswords = !showPasswords"
-            class="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 cursor-pointer"
-          >
-            <EyeOff v-if="showPasswords" class="h-3.5 w-3.5" />
-            <Eye v-else class="h-3.5 w-3.5" />
-            <span>{{ showPasswords ? '隐藏输入' : '显示输入' }}</span>
-          </button>
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-medium text-emerald-600">已验证</span>
+            <button
+              @click="auth.logout()"
+              class="rounded-lg border border-slate-200 px-2.5 py-1 text-xs dark:border-slate-700 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              锁定退出
+            </button>
+          </div>
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div>
-            <label class="block text-slate-500 mb-1">当前密码</label>
+        <p class="text-xs text-slate-500 leading-relaxed">
+          <template v-if="auth.allowDefaultHint">
+            当前仍在使用初始默认口令（<code class="font-mono">{{ DEFAULT_ADMIN_PASSWORD }}</code>），建议立即在下方修改。
+          </template>
+          <template v-else>
+            密码已受服务端 PBKDF2 哈希保护，修改后旧会话凭证自动失效。
+          </template>
+        </p>
+
+        <form @submit.prevent="handleChangePassword" class="border-t border-slate-100 dark:border-slate-800 pt-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-1.5 text-xs font-semibold">
+              <KeyRound class="h-3.5 w-3.5 text-brand-600" />
+              <span>修改管理员密码</span>
+            </div>
+            <button
+              type="button"
+              @click="showPasswords = !showPasswords"
+              class="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 cursor-pointer"
+            >
+              <EyeOff v-if="showPasswords" class="h-3.5 w-3.5" />
+              <Eye v-else class="h-3.5 w-3.5" />
+              <span>{{ showPasswords ? '隐藏' : '显示' }}</span>
+            </button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
             <input
               v-model="currentPassword"
               :type="showPasswords ? 'text' : 'password'"
               autocomplete="current-password"
-              placeholder="输入当前管理员密码"
-              class="w-full rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+              placeholder="当前密码"
+              class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800"
             />
-          </div>
-          <div>
-            <label class="block text-slate-500 mb-1">新密码（至少 6 位）</label>
             <input
               v-model="newPassword"
               :type="showPasswords ? 'text' : 'password'"
               autocomplete="new-password"
-              placeholder="输入新密码"
-              class="w-full rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+              placeholder="新密码(>=6位)"
+              class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800"
             />
-          </div>
-          <div>
-            <label class="block text-slate-500 mb-1">确认新密码</label>
             <input
               v-model="confirmPassword"
               :type="showPasswords ? 'text' : 'password'"
               autocomplete="new-password"
-              placeholder="再次输入新密码"
-              class="w-full rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+              placeholder="确认新密码"
+              class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
-        </div>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p v-if="passwordError" class="text-xs text-rose-600 dark:text-rose-400">{{ passwordError }}</p>
-            <p v-else-if="passwordSuccess" class="text-xs text-emerald-600 dark:text-emerald-400">{{ passwordSuccess }}</p>
-          </div>
-          <button
-            type="submit"
-            :disabled="isChangingPassword"
-            class="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-brand-600 dark:hover:bg-brand-500 cursor-pointer"
-          >
-            {{ isChangingPassword ? '更新中...' : '更新密码' }}
-          </button>
-        </div>
-      </form>
-    </div>
-
-    <!-- 游客显示与隐藏策略 -->
-    <div class="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 space-y-3">
-      <div class="flex items-center gap-2">
-        <EyeOff class="h-4 w-4 text-brand-600" />
-        <h2 class="text-sm font-semibold">游客访问与内容隐藏策略</h2>
-      </div>
-      <p class="text-xs text-slate-500">
-        控制未登录访客的只读界面展示范围。保存后将在所有访客视图实时生效。
-      </p>
-      <div class="space-y-2.5 text-xs">
-        <label class="flex items-start gap-2.5 cursor-pointer">
-          <input v-model="form.guestPolicy.hideInternalMetrics" type="checkbox" class="mt-0.5" />
-          <span>
-            <span class="font-medium text-slate-800 dark:text-slate-200">隐藏非监控管理与内部运维细节（推荐）</span>
-            <span class="block text-slate-500 mt-0.5">对游客隐藏系统设置、接入指令、编辑/删除按钮、演示数据开关、WAL/Sequence 内部指标、匿名挂载点明细及未配置延迟占位卡。</span>
-          </span>
-        </label>
-        <label class="flex items-start gap-2.5 cursor-pointer">
-          <input v-model="form.guestPolicy.hideNodeIp" type="checkbox" class="mt-0.5" />
-          <span>
-            <span class="font-medium text-slate-800 dark:text-slate-200">游客完全隐藏节点 IP 地址</span>
-            <span class="block text-slate-500 mt-0.5">勾选后游客在总览和详情页均不显示任何 IP（未勾选时仍自动脱敏为 192.236.*.* 格式）。</span>
-          </span>
-        </label>
-        <label class="flex items-start gap-2.5 cursor-pointer">
-          <input v-model="form.guestPolicy.hideOfflineNodes" type="checkbox" class="mt-0.5" />
-          <span>
-            <span class="font-medium text-slate-800 dark:text-slate-200">游客视图隐藏离线节点</span>
-            <span class="block text-slate-500 mt-0.5">开启后未登录访客仅查看当前在线节点，已离线节点仅管理员可见。</span>
-          </span>
-        </label>
-      </div>
-    </div>
-
-    <!-- 探针接入与阈值 -->
-    <div class="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 space-y-4">
-      <div class="flex items-center gap-2">
-        <Key class="h-4 w-4 text-brand-600" />
-        <h2 class="text-sm font-semibold">探针接入与告警阈值</h2>
-      </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-        <div>
-          <label class="block text-slate-500 mb-1">Ingest 上报端点</label>
-          <input v-model="form.serverEndpoint" type="text" class="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-800" />
-        </div>
-        <div>
-          <label class="block text-slate-500 mb-1">Agent Bearer Token</label>
-          <div class="flex gap-1.5">
-            <input v-model="form.globalToken" type="text" placeholder="环境变量 SPROBE_TOKEN" class="flex-1 rounded-lg border border-slate-200 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-800" />
-            <button @click="generateRandomToken" class="rounded-lg border px-2.5 dark:border-slate-700">随机</button>
-            <button @click="copyToken" class="rounded-lg border px-2.5 dark:border-slate-700">
-              <Check v-if="copiedToken" class="h-3.5 w-3.5 text-emerald-500" />
-              <Copy v-else class="h-3.5 w-3.5" />
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p v-if="passwordError" class="text-xs text-rose-600 dark:text-rose-400">{{ passwordError }}</p>
+              <p v-else-if="passwordSuccess" class="text-xs text-emerald-600 dark:text-emerald-400">{{ passwordSuccess }}</p>
+            </div>
+            <button
+              type="submit"
+              :disabled="isChangingPassword"
+              class="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-brand-600 dark:hover:bg-brand-500 cursor-pointer shrink-0"
+            >
+              {{ isChangingPassword ? '更新中...' : '更新密码' }}
             </button>
           </div>
+        </form>
+      </div>
+
+      <!-- 2. 游客显示与隐藏策略 -->
+      <div class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 space-y-2.5 flex flex-col justify-between">
+        <div class="space-y-2.5">
+          <div class="flex items-center gap-2">
+            <EyeOff class="h-4 w-4 text-brand-600" />
+            <h2 class="text-sm font-semibold">游客访问与内容隐藏策略</h2>
+          </div>
+          <div class="space-y-2 text-xs">
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input v-model="form.guestPolicy.hideInternalMetrics" type="checkbox" class="mt-0.5" />
+              <span>
+                <span class="font-medium text-slate-800 dark:text-slate-200">隐藏非监控管理与内部运维细节（推荐）</span>
+                <span class="block text-slate-500">隐藏系统设置、接入指令、编辑/删除、演示数据开关、WAL 与匿名挂载表。</span>
+              </span>
+            </label>
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input v-model="form.guestPolicy.hideNodeIp" type="checkbox" class="mt-0.5" />
+              <span>
+                <span class="font-medium text-slate-800 dark:text-slate-200">游客完全隐藏节点 IP 地址</span>
+                <span class="block text-slate-500">勾选后访客不再显示任何 IP（未勾选时自动展示脱敏 IP）。</span>
+              </span>
+            </label>
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input v-model="form.guestPolicy.hideOfflineNodes" type="checkbox" class="mt-0.5" />
+              <span>
+                <span class="font-medium text-slate-800 dark:text-slate-200">游客视图隐藏离线节点</span>
+                <span class="block text-slate-500">开启后未登录访客仅查看当前在线节点。</span>
+              </span>
+            </label>
+          </div>
         </div>
-        <div>
-          <label class="block text-slate-500 mb-1">CPU 告警阈值 (%)</label>
-          <input v-model.number="form.alertThresholds.cpuRatio" type="number" class="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-800" />
-        </div>
-        <div>
-          <label class="block text-slate-500 mb-1">内存告警阈值 (%)</label>
-          <input v-model.number="form.alertThresholds.memRatio" type="number" class="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-800" />
+
+        <div class="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span class="inline-flex items-center gap-1.5 text-slate-500">
+            <FlaskConical class="h-3.5 w-3.5 text-amber-600" /> 演示数据隔离开关
+          </span>
+          <div class="flex items-center gap-2">
+            <button @click="handleResetDemo" class="inline-flex items-center gap-1 rounded-lg border border-amber-300 px-2.5 py-1 text-xs font-medium text-amber-800 dark:border-amber-800 dark:text-amber-200 cursor-pointer">
+              <RotateCcw class="h-3 w-3" /> 加载演示数据
+            </button>
+            <button
+              v-if="nodesStore.isDemoMode"
+              @click="nodesStore.disableDemoMode()"
+              class="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-medium text-white cursor-pointer"
+            >
+              退出演示
+            </button>
+          </div>
+          <p v-if="demoResetNotice" class="w-full text-xs text-amber-700 dark:text-amber-300">{{ demoResetNotice }}</p>
         </div>
       </div>
-    </div>
 
-    <!-- 通知渠道 -->
-    <div class="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 space-y-4">
-      <div class="flex items-center justify-between">
+      <!-- 3. 探针接入与阈值 -->
+      <div class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 space-y-3">
         <div class="flex items-center gap-2">
-          <Bell class="h-4 w-4 text-brand-600" />
-          <h2 class="text-sm font-semibold">通知渠道 (0 KV 边缘直发)</h2>
+          <Key class="h-4 w-4 text-brand-600" />
+          <h2 class="text-sm font-semibold">探针接入与告警阈值</h2>
         </div>
-        <button
-          @click="handleTestAlert"
-          :disabled="isTestingAlert"
-          class="rounded-lg border border-slate-200 px-3 py-1 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 cursor-pointer"
-        >
-          {{ isTestingAlert ? '发送中...' : '发送测试告警' }}
-        </button>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div>
+            <label class="block text-slate-500 mb-1">Ingest 上报端点</label>
+            <input v-model="form.serverEndpoint" type="text" class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono dark:border-slate-700 dark:bg-slate-800" />
+          </div>
+          <div>
+            <label class="block text-slate-500 mb-1">Agent Bearer Token</label>
+            <div class="flex gap-1">
+              <input v-model="form.globalToken" type="text" placeholder="SPROBE_TOKEN" class="flex-1 min-w-0 rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono dark:border-slate-700 dark:bg-slate-800" />
+              <button @click="generateRandomToken" class="rounded-lg border px-2 dark:border-slate-700 cursor-pointer">随机</button>
+              <button @click="copyToken" class="rounded-lg border px-2 dark:border-slate-700 cursor-pointer">
+                <Check v-if="copiedToken" class="h-3.5 w-3.5 text-emerald-500" />
+                <Copy v-else class="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <div>
+            <label class="block text-slate-500 mb-1">CPU 告警阈值 (%)</label>
+            <input v-model.number="form.alertThresholds.cpuRatio" type="number" class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono dark:border-slate-700 dark:bg-slate-800" />
+          </div>
+          <div>
+            <label class="block text-slate-500 mb-1">内存告警阈值 (%)</label>
+            <input v-model.number="form.alertThresholds.memRatio" type="number" class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono dark:border-slate-700 dark:bg-slate-800" />
+          </div>
+        </div>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-        <div class="space-y-2">
-          <label class="inline-flex items-center gap-2 font-medium">
-            <input v-model="form.notifications.webhookEnabled" type="checkbox" /> 启用 Webhook (飞书/钉钉/Slack)
-          </label>
-          <input v-model="form.notifications.webhookUrl" type="text" placeholder="https://..." class="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-800" />
-        </div>
-        <div class="space-y-2">
-          <label class="inline-flex items-center gap-2 font-medium">
-            <input v-model="form.notifications.telegramEnabled" type="checkbox" /> 启用 Telegram Bot
-          </label>
-          <input v-model="form.notifications.telegramBotToken" type="text" placeholder="Bot Token" class="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-800" />
-          <input v-model="form.notifications.telegramChatId" type="text" placeholder="Chat ID" class="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-800" />
-        </div>
-      </div>
-
-      <p v-if="testAlertResult" class="text-xs font-medium text-brand-600 dark:text-brand-400">{{ testAlertResult }}</p>
-    </div>
-
-    <!-- 演示数据集开关 -->
-    <div class="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 space-y-2">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-2 text-xs">
-          <FlaskConical class="h-4 w-4 text-amber-600" />
-          <span>演示数据隔离控制（仅按需动态加载模拟快照）</span>
-        </div>
-        <div class="flex gap-2">
-          <button @click="handleResetDemo" class="inline-flex items-center gap-1 rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-800 dark:border-amber-800 dark:text-amber-200 cursor-pointer">
-            <RotateCcw class="h-3.5 w-3.5" /> 加载/重置演示数据
-          </button>
+      <!-- 4. 通知渠道 -->
+      <div class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <Bell class="h-4 w-4 text-brand-600" />
+            <h2 class="text-sm font-semibold">通知渠道 (0 KV 边缘直发)</h2>
+          </div>
           <button
-            v-if="nodesStore.isDemoMode"
-            @click="nodesStore.disableDemoMode()"
-            class="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-white cursor-pointer"
+            @click="handleTestAlert"
+            :disabled="isTestingAlert"
+            class="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 cursor-pointer"
           >
-            退出演示模式
+            {{ isTestingAlert ? '发送中...' : '发送测试告警' }}
           </button>
         </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div class="space-y-1.5">
+            <label class="inline-flex items-center gap-2 font-medium">
+              <input v-model="form.notifications.webhookEnabled" type="checkbox" /> 启用 Webhook
+            </label>
+            <input v-model="form.notifications.webhookUrl" type="text" placeholder="https://..." class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono dark:border-slate-700 dark:bg-slate-800" />
+          </div>
+          <div class="space-y-1.5">
+            <label class="inline-flex items-center gap-2 font-medium">
+              <input v-model="form.notifications.telegramEnabled" type="checkbox" /> 启用 Telegram Bot
+            </label>
+            <input v-model="form.notifications.telegramBotToken" type="text" placeholder="Bot Token" class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono dark:border-slate-700 dark:bg-slate-800" />
+            <input v-model="form.notifications.telegramChatId" type="text" placeholder="Chat ID" class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono dark:border-slate-700 dark:bg-slate-800" />
+          </div>
+        </div>
+
+        <p v-if="testAlertResult" class="text-xs font-medium text-brand-600 dark:text-brand-400">{{ testAlertResult }}</p>
       </div>
-      <p v-if="demoResetNotice" class="text-xs font-medium text-amber-700 dark:text-amber-300">{{ demoResetNotice }}</p>
     </div>
   </div>
 </template>
