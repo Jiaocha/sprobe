@@ -1,7 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Overview from '../pages/Overview.vue'
-import NodeDetail from '../pages/NodeDetail.vue'
-import Settings from '../pages/Settings.vue'
 
 const routes = [
   {
@@ -16,13 +14,18 @@ const routes = [
   {
     path: '/nodes/:id',
     name: 'NodeDetail',
-    component: NodeDetail,
+    component: () => import('../pages/NodeDetail.vue'),
     props: true,
   },
   {
     path: '/settings',
     name: 'Settings',
-    component: Settings,
+    component: () => import('../pages/Settings.vue'),
+  },
+  {
+    path: '/login',
+    name: 'Login',
+    component: () => import('../pages/Login.vue'),
   },
   {
     path: '/:pathMatch(.*)*',

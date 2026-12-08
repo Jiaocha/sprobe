@@ -64,3 +64,30 @@ fn test_scheduler_reentrancy_protection() {
     assert!(executed_after, "锁释放后应恢复执行");
     assert_eq!(scheduler.skipped_count(), 2);
 }
+
+#[test]
+fn test_stop_signal_instant_wakeup_without_polling() {
+    use sprobe::scheduler::StopSignal;
+    use std::time::Instant;
+
+    let signal = StopSignal::new();
+    let s_clone = signal.clone();
+
+    let start = Instant::now();
+    let handle = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(40));
+        s_clone.trigger();
+    });
+
+    // 本应等待 10s，被条件变量瞬间唤醒 (< 500ms)
+    let stopped = signal.wait_or_stop(Duration::from_secs(10));
+    let elapsed = start.elapsed();
+    handle.join().unwrap();
+
+    assert!(stopped);
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "Condvar 唤醒耗时过长: {:?}",
+        elapsed
+    );
+}

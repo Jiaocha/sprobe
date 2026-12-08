@@ -86,17 +86,62 @@ impl LinuxNetworkCollector {
         exclude_patterns: &[String],
         ignore_virtual: bool,
     ) -> Result<NetworkSection, String> {
+        self.collect_internal(
+            content,
+            include_patterns,
+            exclude_patterns,
+            ignore_virtual,
+            false,
+            false,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn collect_internal(
+        &mut self,
+        content: &str,
+        include_patterns: &[String],
+        exclude_patterns: &[String],
+        ignore_virtual: bool,
+        include_loopback: bool,
+        include_slaves: bool,
+        read_sysfs: bool,
+    ) -> Result<NetworkSection, String> {
         let entries = parse_proc_net_dev(content);
         let now = Utc::now();
         let mut interfaces = Vec::new();
+        let mut any_derived = false;
 
         for curr in entries {
-            let is_virtual = curr.name.starts_with("lo")
-                || curr.name.starts_with("docker")
-                || curr.name.starts_with("veth")
-                || curr.name.starts_with("br-")
-                || curr.name.starts_with("cni")
-                || curr.name.starts_with("tailscale");
+            let is_loopback = curr.name == "lo" || curr.name.starts_with("lo:");
+            if is_loopback && !include_loopback {
+                continue;
+            }
+
+            let sysfs_base = format!("/sys/class/net/{}", curr.name);
+            let master = if read_sysfs {
+                std::fs::read_link(format!("{sysfs_base}/master"))
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            } else {
+                None
+            };
+            if master.is_some() && !include_slaves {
+                continue;
+            }
+
+            let is_virtual = if read_sysfs {
+                std::path::Path::new(&format!("/sys/devices/virtual/net/{}", curr.name)).exists()
+                    || is_loopback
+            } else {
+                is_loopback
+                    || curr.name.starts_with("docker")
+                    || curr.name.starts_with("veth")
+                    || curr.name.starts_with("br-")
+                    || curr.name.starts_with("cni")
+                    || curr.name.starts_with("tailscale")
+            };
 
             // 应用网卡过滤规则
             if !crate::collectors::network::should_keep_interface(
@@ -109,10 +154,31 @@ impl LinuxNetworkCollector {
                 continue;
             }
 
+            let (up, mtu, speed_bytes_per_second) = if read_sysfs {
+                let up_val = std::fs::read_to_string(format!("{sysfs_base}/operstate"))
+                    .map(|s| s.trim() == "up")
+                    .unwrap_or(true);
+                let mtu_val = std::fs::read_to_string(format!("{sysfs_base}/mtu"))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .unwrap_or(1500);
+                let speed_val = std::fs::read_to_string(format!("{sysfs_base}/speed"))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<i64>().ok())
+                    .and_then(|mbps| (mbps > 0).then(|| (mbps as u64) * 125_000));
+                (up_val, mtu_val, speed_val)
+            } else {
+                (true, 1500, None)
+            };
+
             let (rx_rate, tx_rate) =
                 if let Some((prev, prev_time)) = self.prev_entries.get(&curr.name) {
                     let delta_secs = (now - *prev_time).num_milliseconds() as f64 / 1000.0;
-                    if delta_secs > 0.05 {
+                    if delta_secs > 0.05
+                        && curr.rx_bytes >= prev.rx_bytes
+                        && curr.tx_bytes >= prev.tx_bytes
+                    {
+                        any_derived = true;
                         let rx_delta = curr.rx_bytes.saturating_sub(prev.rx_bytes);
                         let tx_delta = curr.tx_bytes.saturating_sub(prev.tx_bytes);
                         (
@@ -126,18 +192,44 @@ impl LinuxNetworkCollector {
                     (None, None)
                 };
 
+            let (rx_util, tx_util) = if let Some(speed) = speed_bytes_per_second {
+                if speed > 0 {
+                    (
+                        rx_rate.map(|r| (r / speed as f64).clamp(0.0, 1.0)),
+                        tx_rate.map(|t| (t / speed as f64).clamp(0.0, 1.0)),
+                    )
+                } else {
+                    (None, None)
+                }
+            } else {
+                (None, None)
+            };
+
+            let class = if is_loopback {
+                "loopback"
+            } else if curr.name.starts_with("veth") {
+                "veth"
+            } else if curr.name.starts_with("br-") || curr.name.starts_with("docker") {
+                "bridge"
+            } else if curr.name.starts_with("tun")
+                || curr.name.starts_with("wg")
+                || curr.name.starts_with("tailscale")
+            {
+                "tunnel"
+            } else if is_virtual {
+                "virtual"
+            } else {
+                "physical"
+            };
+
             interfaces.push(NetworkInterfaceItem {
                 name: curr.name.clone(),
-                class: if is_virtual {
-                    "virtual".to_string()
-                } else {
-                    "physical".to_string()
-                },
-                master: None,
+                class: class.to_string(),
+                master,
                 r#virtual: is_virtual,
-                up: true,
-                mtu: 1500,
-                speed_bytes_per_second: None,
+                up,
+                mtu,
+                speed_bytes_per_second,
                 receive_bytes_total: curr.rx_bytes,
                 transmit_bytes_total: curr.tx_bytes,
                 receive_packets_total: curr.rx_packets,
@@ -148,8 +240,8 @@ impl LinuxNetworkCollector {
                 transmit_dropped_total: curr.tx_dropped,
                 receive_bytes_per_second: rx_rate,
                 transmit_bytes_per_second: tx_rate,
-                receive_utilization_ratio: None,
-                transmit_utilization_ratio: None,
+                receive_utilization_ratio: rx_util,
+                transmit_utilization_ratio: tx_util,
             });
 
             self.prev_entries.insert(curr.name.clone(), (curr, now));
@@ -160,7 +252,11 @@ impl LinuxNetworkCollector {
         Ok(NetworkSection {
             meta: SectionMeta {
                 status: SectionStatus::Ok,
-                quality: Quality::Derived,
+                quality: if any_derived {
+                    Quality::Derived
+                } else {
+                    Quality::Measured
+                },
                 sampled_at: now,
                 age_seconds: 0.0,
                 errors: Vec::new(),
@@ -170,6 +266,7 @@ impl LinuxNetworkCollector {
             cycle_outbound_bytes: None,
             cycle_limit_bytes: None,
             cycle_outbound_ratio: None,
+            latency: None,
         })
     }
 
@@ -185,13 +282,36 @@ impl LinuxNetworkCollector {
         &mut self,
         config: &crate::config::NetworkConfig,
     ) -> Result<NetworkSection, String> {
+        if !config.enabled {
+            return Ok(NetworkSection {
+                meta: SectionMeta {
+                    status: SectionStatus::Unsupported,
+                    quality: Quality::Measured,
+                    sampled_at: Utc::now(),
+                    age_seconds: 0.0,
+                    errors: vec![serde_json::json!({
+                        "code": "E_DISABLED",
+                        "message": "network 采集已在配置中禁用"
+                    })],
+                },
+                truncated: false,
+                interfaces: Vec::new(),
+                cycle_outbound_bytes: None,
+                cycle_limit_bytes: None,
+                cycle_outbound_ratio: None,
+                latency: None,
+            });
+        }
         let content = std::fs::read_to_string("/proc/net/dev")
             .map_err(|e| format!("读取 /proc/net/dev 失败: {e}"))?;
-        self.collect_from_content_with_filter(
+        self.collect_internal(
             &content,
             &config.include_interfaces,
             &config.exclude_interfaces,
             config.ignore_virtual,
+            config.include_loopback,
+            config.include_slaves,
+            true,
         )
     }
 }

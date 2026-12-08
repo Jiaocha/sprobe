@@ -196,59 +196,66 @@ labels = { env = "production", region = "US-SiliconValley", group = "backend" }
 # 2. 采集频率与指标控制 (Collect Settings)
 # -----------------------------------------------------------------------------
 [collect]
-# 快速指标采集间隔（秒）：CPU、内存、网络吞吐、系统负载（建议 1~10 秒）
-fast_interval_seconds = 5
+# 快速指标采集间隔（秒）：CPU、内存、网络吞吐、系统负载（默认 10 秒）
+fast_interval_seconds = 10
 
-# 慢速指标采集间隔（秒）：磁盘容量、挂载点、Top-N 进程榜单（建议 30~60 秒）
-slow_interval_seconds = 30
+# 中速指标采集间隔（秒）：磁盘容量、挂载点、Top-N 进程榜单（默认 30 秒）
+medium_interval_seconds = 30
 
-# 采集超时限制（毫秒）
-timeout_ms = 3000
+# 慢速指标采集间隔（秒）：能力重探与可选延迟探测（默认 300 秒）
+slow_interval_seconds = 300
 
 # Top-N 进程采集配置
-[collect.processes]
+[processes]
 enabled = true
-# 进程采集上限数量
-max_count = 100
-# 采集 Top-N 进程排序数量
-top_n = 10
-# 排序依据: "cpu" 或 "memory"
-sort_by = "cpu"
+# 采集 Top-N 进程排序数量（默认 20）
+top_n = 20
+include_exe = false
+watch = []
 
 # 磁盘与文件系统配置
-[collect.filesystems]
-# 忽略的虚拟文件系统类型
-ignore_fstypes = ["tmpfs", "devtmpfs", "overlay", "squashfs", "iso9660"]
-# 忽略的挂载路径前缀通配符
-ignore_mountpoints = ["/dev/*", "/proc/*", "/sys/*", "/run/*", "/var/lib/docker/*"]
+[filesystems]
+enabled = true
+exclude_fstypes = ["proc", "sysfs", "devtmpfs", "devpts", "cgroup", "cgroup2", "squashfs"]
+exclude_mountpoints = ["/snap", "/var/lib/docker/overlay2"]
+
+[disks]
+enabled = true
+include_partitions = false
+include_virtual = true
 
 # -----------------------------------------------------------------------------
-# 🌟 网络采集与哪吒特性优化 (Network & Nezha Enhancements)
+# 🌟 网络采集、可选 TCP RTT 延迟探测与哪吒特性优化
 # -----------------------------------------------------------------------------
-[collect.network]
-# 是否自动忽略虚拟网卡（默认为 true，自动剔除 /sys/devices/virtual/net 设备）
+[network]
+enabled = true
+# 是否自动忽略虚拟网卡（默认为 true）
 ignore_virtual = true
 
 # 网卡包含白名单（支持通配符，非空时只统计匹配的网卡）
-# include_interfaces = ["eth*", "ens*", "enp*"]
 include_interfaces = []
 
 # 网卡排除黑名单（支持通配符，默认过滤常见容器与虚拟网桥）
-exclude_interfaces = [
-    "docker*", "veth*", "br-*", "cni*", "flannel*", "kube-ipvs*",
-    "cali*", "tun*", "tap*", "tailscale*", "wg*"
-]
+exclude_interfaces = ["docker*", "veth*", "br-*", "cni*", "tailscale*"]
 
 # 🌟 VPS 月结出账周期流量配额防超额配置 (Cycle Traffic)
-[collect.network.cycle]
-# 是否开启出账周期流量计算
+[network.cycle]
 enabled = true
-# 每月出账起始日期（1~31，例如 1 代表每月 1 日 00:00:00 重置账期）
 cycle_start_day = 1
-# 月度出站流量限额（单位：字节，例如 1 TiB = 1099511627776）
 monthly_outbound_limit_bytes = 1099511627776
-# 出站流量高位警戒比例（默认 0.8，即消耗达到 80% 触发健康状态降级警告）
+# 出站流量警戒比例（默认 0.80；同时内置 90% 高位与 100% 超限分级）
 warning_ratio = 0.80
+
+# 可选慢周期 TCP RTT 延迟探测（默认关闭，开启后仅发起轻量 TCP 握手探测）
+[network.latency]
+enabled = false
+interval_seconds = 300
+timeout_ms = 2000
+samples_per_target = 3
+targets = [
+  { name = "Cloudflare Anycast", address = "1.1.1.1:443" },
+  { name = "Google DNS", address = "8.8.8.8:443" },
+]
 
 # -----------------------------------------------------------------------------
 # 3. 本地离线持久化缓冲 (WAL - Write-Ahead Log)
@@ -256,10 +263,12 @@ warning_ratio = 0.80
 [storage.wal]
 # WAL 存储目录
 dir = "/var/lib/sprobe/wal"
-# WAL 最大占用磁盘空间（字节），超限后遵循 FIFO 自动丢弃最早的快照
-max_bytes = 104857600   # 100 MiB
-# 刷盘策略: "always" (每次快照 fsync), "every_sec" (每秒), "never" (依赖系统写入)
-fsync = "every_sec"
+# WAL 最大占用磁盘空间（字节，默认 96 MiB = 12 * 8 MiB 分段）
+max_bytes = 100663296
+# 离线分段最长保留时间（秒，默认 3600 秒 = 1 小时）
+max_age_seconds = 3600
+# 刷盘策略: "always" | "batch" (默认) | "never"
+fsync = "batch"
 
 # -----------------------------------------------------------------------------
 # 4. 指标推送输出 (Push Output)
@@ -268,27 +277,26 @@ fsync = "every_sec"
 enabled = true
 # 上报接收服务端点
 endpoint = "https://monitor.example.com/api/v1/ingest"
-# 鉴权 Token（优先读取环境变量 SPROBE_TOKEN，亦可指定文件路径）
-token_file = "/etc/sprobe/token"
-# 请求超时时间（毫秒）
-timeout_ms = 5000
-# 开启 Gzip 压缩推送（极大减少网络带宽占用，建议开启）
-gzip = true
 # 独立心跳保活端点
 heartbeat_endpoint = "https://monitor.example.com/api/v1/heartbeat"
-# 独立心跳上报间隔（秒）
-heartbeat_interval_seconds = 10
-# 批量推送配置
-batch_size = 5
-flush_interval_seconds = 5
+# 鉴权 Token（优先读取环境变量 SPROBE_TOKEN，亦可指定文件路径）
+token_file = "/etc/sprobe/token"
+# 开启 Gzip 压缩推送（建议开启）
+gzip = true
+# 独立心跳上报间隔（秒，默认 30，与 90s 在线窗口对应）
+heartbeat_interval_seconds = 30
+# 批量推送配置（默认最多 6 条快照 / 1 MiB / 最长 30s 刷新；协议硬上限 4 MiB）
+batch_max_snapshots = 6
+batch_max_bytes = 1048576
+interval_seconds = 30
 
 # -----------------------------------------------------------------------------
 # 5. Prometheus 与本地 HTTP 调试端点 (Pull Mode)
 # -----------------------------------------------------------------------------
 [output.prometheus]
 enabled = true
-# 监听地址（强烈建议绑定回环地址 127.0.0.1，如需外部抓取请配置 allow_remote = true）
-listen = "127.0.0.1:9102"
+# 监听地址（默认回环地址 127.0.0.1:9101，如需外部抓取请配置 allow_remote = true）
+listen = "127.0.0.1:9101"
 path = "/metrics"
 allow_remote = false
 
@@ -298,12 +306,12 @@ allow_remote = false
 [health]
 enabled = true
 [health.thresholds]
-# CPU 持续高使用率告警阈值
 cpu_usage_ratio = 0.90
-# 内存可用率不足告警阈值
-memory_available_ratio = 0.05
-# 磁盘使用率告警阈值
-filesystem_usage_ratio = 0.90
+cpu_iowait_ratio = 0.20
+memory_usage_warning = 0.90
+memory_usage_critical = 0.95
+disk_usage_warning = 0.90
+disk_usage_critical = 0.95
 ```
 
 ---
@@ -412,7 +420,7 @@ scrape_configs:
     scrape_interval: 10s
     metrics_path: '/metrics'
     static_configs:
-      - targets: ['127.0.0.1:9102']
+      - targets: ['127.0.0.1:9101']
         labels:
           node: 'vps-us-prod-01'
           region: 'US'
@@ -460,6 +468,7 @@ Sprobe 控制台原生支持构建为 Cloudflare Pages 全托管应用，并通�
   - 探针数据全部保存在免费且无写入上限的 **Cloudflare Cache API (`caches.default`)** 与边缘实例热内存中；
   - 前端拉取（`/api/readonly/overview` 与 `/api/readonly/nodes/:id`）均优先从 Cache API/内存加载；
   - **实现效果**：单日 KV 写操作归零，杜绝 429 报错，无需花钱升级付费套餐，**永久 0 成本稳定运行**。
+  - **历史窗口边界声明**：免费边缘架构只保存实时态及约 5 分钟缓存窗口内的数据（页面折线以客户端 10s 轮询滑窗呈现，缺失点按 `null` 断线处理，不伪造插值）；若需数天至数月持久历史，请搭配 `ops/prometheus/` 使用 Prometheus + Grafana Pull 模式，或参考 `console/legacy-functions/` 启用付费 D1 扩展。
 
 #### 演示站安全防护体系（访客只读 + 管理员口令保护）
 为方便公开演示同时防止恶意篡改，Console 实现了细粒度的读写安全隔离：
@@ -522,11 +531,11 @@ Sprobe 会按检查项依次列出：
 
 ### Q2: 宿主机存在大量 Docker/K8s 容器，导致网络流量虚高翻倍怎么办？
 
-Sprobe 默认开启了虚拟网卡过滤。请检查 `sprobe.toml` 中的 `[collect.network]` 配置：
+Sprobe 默认开启了虚拟网卡过滤。请检查 `sprobe.toml` 中的 `[network]` 配置：
 ```toml
-[collect.network]
+[network]
 ignore_virtual = true
-exclude_interfaces = ["docker*", "veth*", "br-*", "cni*"]
+exclude_interfaces = ["docker*", "veth*", "br-*", "cni*", "tailscale*"]
 ```
 开启后，容器生成的虚拟网桥将仅记录在详情接口明细中，**不会累加进全局带宽与月结流量配额**。
 
@@ -568,4 +577,4 @@ Sprobe Console 实装了前后端联动的安全防护：
 
 ---
 
-*文档版本：v1.1 (2026-11-21) | 适配组件：Sprobe Agent 1.0.x / Console 1.0.x*
+*文档版本：v1.2 (2026-12-08) | 适配组件：Sprobe Agent 0.1.x / Console 1.2 规范*

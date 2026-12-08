@@ -1,0 +1,110 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createPinia, setActivePinia } from 'pinia'
+import { useNodesStore } from '../../src/stores/nodes'
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>()
+  return {
+    get length() {
+      return map.size
+    },
+    clear() {
+      map.clear()
+    },
+    getItem(k: string) {
+      return map.has(k) ? map.get(k)! : null
+    },
+    key(index: number) {
+      return Array.from(map.keys())[index] ?? null
+    },
+    removeItem(k: string) {
+      map.delete(k)
+    },
+    setItem(k: string, v: string) {
+      map.set(k, String(v))
+    },
+  }
+}
+
+test('TC-UI-003: useNodesStore keeps errorState explicit on API failure and isolates Demo Mode cleanly', async () => {
+  const origFetch = globalThis.fetch
+  const origLocal = globalThis.localStorage
+  const origSession = globalThis.sessionStorage
+  ;(globalThis as Record<string, unknown>).localStorage = createMemoryStorage()
+  ;(globalThis as Record<string, unknown>).sessionStorage = createMemoryStorage()
+  setActivePinia(createPinia())
+
+  try {
+    const store = useNodesStore()
+    assert.equal(store.isDemoMode, false)
+
+    // Backend failure sets explicit errorState instead of falling back to mockNodes
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: { code: 'upstream_down', message: 'API Offline', retryable: true } }), {
+        status: 503,
+      })) as typeof fetch
+
+    await store.refreshOverview()
+    assert.equal(store.isLive, false)
+    assert.equal(store.isDemoMode, false)
+    assert.equal(store.nodes.length, 0)
+    assert.ok(store.errorState)
+    assert.equal(store.errorState!.status, 503)
+    assert.equal(store.errorState!.code, 'upstream_down')
+
+    // Explicit Demo Mode loads mockNodes dynamically
+    await store.enableDemoMode()
+    assert.equal(store.isDemoMode, true)
+    assert.ok(store.nodes.length > 0)
+    assert.equal(store.errorState, null)
+
+    // Exiting Demo Mode clears Demo flag and queries live API again
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          schema_version: '1.0',
+          generated_at: '2026-12-08T09:00:00Z',
+          view: 'public',
+          summary: {
+            total: 1,
+            online: 1,
+            offline: 0,
+            health: { ok: 1, degraded: 0, critical: 0, unknown: 0 },
+            alerts: { cpu_high: 0, memory_high: 0, disk_high: 0 },
+          },
+          nodes: [
+            {
+              agent_id: 'live-node-1',
+              display_name: 'Live-Node',
+              os: 'linux',
+              arch: 'x86_64',
+              labels: { env: 'prod' },
+              health: { status: 'ok', since: null },
+              kpis: {
+                cpu_usage_ratio: 0.12,
+                memory_usage_ratio: 0.34,
+                load_average_1m: 0.25,
+                uptime_seconds: 1000,
+              },
+              collected_at: '2026-12-08T09:00:00Z',
+              online: true,
+              console: { disk_usage_ratio: 0.45 },
+            },
+          ],
+          next_cursor: null,
+        }),
+        { status: 200 }
+      )) as typeof fetch
+
+    await store.disableDemoMode()
+    assert.equal(store.isDemoMode, false)
+    assert.equal(store.isLive, true)
+    assert.equal(store.nodes.length, 1)
+    assert.equal(store.nodes[0].agent_id, 'live-node-1')
+  } finally {
+    globalThis.fetch = origFetch
+    ;(globalThis as Record<string, unknown>).localStorage = origLocal
+    ;(globalThis as Record<string, unknown>).sessionStorage = origSession
+  }
+})

@@ -9,20 +9,18 @@ Console 是 Sprobe 的独立前端与边缘控制台项目。
 
 ## 核心架构与特性
 
-1. **极致轻量高颜值**：
-   - 基于 **Vue 3 + Vite + TypeScript + Tailwind CSS**；
-   - 生产打包体积仅 **~61 KiB (gzip)**，首屏毫秒级加载；
-   - 深度复刻并优化了**哪吒监控（Nezha）**的卡片/表格双视图、国旗识别、月度出账周期流量消耗条与网络双折线图。
+1. **极致轻量与硬体积门限**：
+   - 基于 **Vue 3 + Pinia + Vite + TypeScript + Tailwind CSS**；
+   - 通过路由按需懒加载、弹窗异步拆分与演示数据动态加载，首屏打包体积实测约 **60.09 KiB gzip**（CI 硬门限 `npm run check:size` ≤ 61 KiB gzip）；
+   - 完整保留卡片/表格双视图、国旗识别、月度出账流量配额条与 SVG 实时折线（缺失点按 `null` 断线展示）。
 
-2. **Cloudflare 0 成本高并发架构 (Zero-KV-Write Guard)**：
-   - 边缘端服务采用 `console/public/_worker.js`；
-   - 探针数据上报与心跳完全通过 **Cloudflare Cache API (`caches.default`)** 与边缘实例热内存交换；
-   - **完全杜绝 Workers KV 写入（单日写操作锁定为 0）**，彻底避免免费版 1,000 次/天写配额耗尽导致的 HTTP 429 崩溃，实现零成本永久稳定运行。
+2. **Cloudflare 单一零 KV 写边缘后端 (Zero-KV-Write Guard)**：
+   - 唯一默认部署的边缘端服务为 `console/public/_worker.js`（已统一输出契约 1.0 `{schema_version, generated_at, view, summary, nodes}` 信封、ETag 304 与简写路径拦截）；原 Pages Functions + D1 实现已归档至 `console/legacy-functions/` 作为付费扩展参考；
+   - 探针数据上报与心跳完全通过 **Cloudflare Cache API (`caches.default`)** 与边缘热内存交换，**单日 Workers KV 写操作严格锁定为 0**。
 
-3. **演示站安全防护体系 (Admin Auth & Visitor Read-Only)**：
-   - 默认启用**访客只读模式**，访客可自由浏览大屏但无法执行篡改操作；
-   - 「添加服务器」、「编辑服务器」、「下线/删除节点」、「修改通知告警」均受到管理员密码验证保护；
-   - 默认管理口令：`sprobe2026`（可在设置页面安全修改或一键重置）。
+3. **演示数据隔离与显式错误态**：
+   - API 失败或 401/403 时**禁止静默回退到假数据**：系统显示明确的错误横幅或跳转至 `/login`；
+   - 只有显式开启演示模式时才动态加载 `src/mock/nodes.ts`，并常驻显示 `DemoBanner` 横幅与节点级「演示」徽标。
 
 ---
 

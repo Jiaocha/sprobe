@@ -253,8 +253,7 @@
             "interval_seconds",
             "warmup",
             "partial",
-            "capabilities",
-            "unsupported_reasons"
+            "capabilities"
           ],
           "properties": {
             "interval_seconds": {
@@ -315,7 +314,75 @@
                   "minimum": 0
                 },
                 "total": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "usage_ratio",
+                    "idle_ratio",
+                    "iowait_ratio",
+                    "steal_ratio",
+                    "user_seconds_total",
+                    "nice_seconds_total",
+                    "system_seconds_total",
+                    "idle_seconds_total",
+                    "iowait_seconds_total",
+                    "irq_seconds_total",
+                    "softirq_seconds_total",
+                    "steal_seconds_total"
+                  ],
+                  "properties": {
+                    "usage_ratio": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "idle_ratio": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "iowait_ratio": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "steal_ratio": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "user_seconds_total": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "nice_seconds_total": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "system_seconds_total": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "idle_seconds_total": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "iowait_seconds_total": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "irq_seconds_total": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "softirq_seconds_total": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "steal_seconds_total": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
                 },
                 "cores": {
                   "type": "array",
@@ -324,7 +391,18 @@
                     "required": [
                       "cpu",
                       "usage_ratio",
-                      "idle_ratio"
+                      "idle_ratio",
+                      "iowait_ratio",
+                      "steal_ratio",
+                      "user_seconds_total",
+                      "nice_seconds_total",
+                      "system_seconds_total",
+                      "idle_seconds_total",
+                      "iowait_seconds_total",
+                      "irq_seconds_total",
+                      "softirq_seconds_total",
+                      "steal_seconds_total",
+                      "frequency_hertz"
                     ],
                     "properties": {
                       "cpu": {
@@ -377,25 +455,770 @@
           ]
         },
         "memory": {
-          "$ref": "#/$defs/SectionMeta"
+          "allOf": [
+            {
+              "$ref": "#/$defs/SectionMeta"
+            },
+            {
+              "type": "object",
+              "required": [
+                "available_source",
+                "total_bytes",
+                "available_bytes",
+                "used_bytes",
+                "free_bytes",
+                "cached_bytes",
+                "buffers_bytes",
+                "usage_ratio",
+                "dirty_bytes",
+                "writeback_bytes",
+                "swap_total_bytes",
+                "swap_used_bytes",
+                "swap_free_bytes",
+                "swap_usage_ratio"
+              ],
+              "properties": {
+                "available_source": {
+                  "type": "string"
+                },
+                "total_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "available_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "used_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "free_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cached_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "buffers_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "usage_ratio": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "dirty_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "writeback_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "swap_total_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "swap_used_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "swap_free_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "swap_usage_ratio": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            }
+          ]
         },
         "filesystems": {
-          "$ref": "#/$defs/SectionMeta"
+          "allOf": [
+            {
+              "$ref": "#/$defs/SectionMeta"
+            },
+            {
+              "type": "object",
+              "required": [
+                "truncated",
+                "items"
+              ],
+              "properties": {
+                "truncated": {
+                  "type": "boolean"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "device",
+                      "volume_id",
+                      "mountpoint",
+                      "mountpoints",
+                      "fstype",
+                      "read_only",
+                      "total_bytes",
+                      "used_bytes",
+                      "free_bytes",
+                      "available_bytes",
+                      "reserved_bytes",
+                      "usage_ratio",
+                      "inodes_total",
+                      "inodes_used",
+                      "inodes_free",
+                      "inodes_usage_ratio",
+                      "stale",
+                      "quality"
+                    ],
+                    "properties": {
+                      "device": {
+                        "type": "string"
+                      },
+                      "volume_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "mountpoint": {
+                        "type": "string"
+                      },
+                      "mountpoints": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "fstype": {
+                        "type": "string"
+                      },
+                      "read_only": {
+                        "type": "boolean"
+                      },
+                      "total_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "used_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "free_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "available_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "reserved_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "usage_ratio": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "inodes_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "inodes_used": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "inodes_free": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "inodes_usage_ratio": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "stale": {
+                        "type": "boolean"
+                      },
+                      "quality": {
+                        "$ref": "#/$defs/Quality"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
         },
         "disks": {
-          "$ref": "#/$defs/SectionMeta"
+          "allOf": [
+            {
+              "$ref": "#/$defs/SectionMeta"
+            },
+            {
+              "type": "object",
+              "required": [
+                "truncated",
+                "items"
+              ],
+              "properties": {
+                "truncated": {
+                  "type": "boolean"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "device",
+                      "disk_class",
+                      "parent",
+                      "read_bytes_total",
+                      "write_bytes_total",
+                      "read_operations_total",
+                      "write_operations_total",
+                      "io_time_seconds_total",
+                      "io_time_weighted_seconds_total",
+                      "in_flight_operations",
+                      "read_bytes_per_second",
+                      "write_bytes_per_second",
+                      "utilization_ratio",
+                      "read_latency_seconds",
+                      "write_latency_seconds",
+                      "quality"
+                    ],
+                    "properties": {
+                      "device": {
+                        "type": "string"
+                      },
+                      "disk_class": {
+                        "type": "string"
+                      },
+                      "parent": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "read_bytes_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "write_bytes_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "read_operations_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "write_operations_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "io_time_seconds_total": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "io_time_weighted_seconds_total": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "in_flight_operations": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "read_bytes_per_second": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "write_bytes_per_second": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "utilization_ratio": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "read_latency_seconds": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "write_latency_seconds": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "quality": {
+                        "$ref": "#/$defs/Quality"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
         },
         "network": {
-          "$ref": "#/$defs/SectionMeta"
+          "allOf": [
+            {
+              "$ref": "#/$defs/SectionMeta"
+            },
+            {
+              "type": "object",
+              "required": [
+                "truncated",
+                "interfaces"
+              ],
+              "properties": {
+                "truncated": {
+                  "type": "boolean"
+                },
+                "interfaces": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "class",
+                      "master",
+                      "virtual",
+                      "up",
+                      "mtu",
+                      "speed_bytes_per_second",
+                      "receive_bytes_total",
+                      "transmit_bytes_total",
+                      "receive_packets_total",
+                      "transmit_packets_total",
+                      "receive_errors_total",
+                      "transmit_errors_total",
+                      "receive_dropped_total",
+                      "transmit_dropped_total",
+                      "receive_bytes_per_second",
+                      "transmit_bytes_per_second",
+                      "receive_utilization_ratio",
+                      "transmit_utilization_ratio"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "class": {
+                        "type": "string",
+                        "description": "physical/virtual/loopback/bond/bridge/vlan 等；聚合指标仅统计 physical 且无 master 的接口"
+                      },
+                      "master": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "virtual": {
+                        "type": "boolean"
+                      },
+                      "up": {
+                        "type": "boolean"
+                      },
+                      "mtu": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "speed_bytes_per_second": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "receive_bytes_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "transmit_bytes_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "receive_packets_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "transmit_packets_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "receive_errors_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "transmit_errors_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "receive_dropped_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "transmit_dropped_total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "receive_bytes_per_second": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "transmit_bytes_per_second": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "receive_utilization_ratio": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "transmit_utilization_ratio": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      }
+                    }
+                  }
+                },
+                "cycle_outbound_bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "cycle_limit_bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "cycle_outbound_ratio": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "latency": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/SectionMeta"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "targets"
+                      ],
+                      "properties": {
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "name",
+                              "address",
+                              "rtt_ms",
+                              "loss_ratio",
+                              "sampled_at"
+                            ],
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "address": {
+                                "type": "string"
+                              },
+                              "rtt_ms": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "loss_ratio": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1
+                              },
+                              "sampled_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
         },
         "load": {
-          "$ref": "#/$defs/SectionMeta"
+          "allOf": [
+            {
+              "$ref": "#/$defs/SectionMeta"
+            },
+            {
+              "type": "object",
+              "required": [
+                "average_1m",
+                "average_5m",
+                "average_15m",
+                "average_1m_per_core",
+                "processes_running",
+                "processes_blocked",
+                "processor_queue_length"
+              ],
+              "properties": {
+                "average_1m": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "average_5m": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "average_15m": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "average_1m_per_core": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "processes_running": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "processes_blocked": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "processor_queue_length": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                }
+              }
+            }
+          ]
         },
         "processes": {
-          "$ref": "#/$defs/SectionMeta"
+          "allOf": [
+            {
+              "$ref": "#/$defs/SectionMeta"
+            },
+            {
+              "type": "object",
+              "required": [
+                "visibility",
+                "count",
+                "running_count",
+                "sleeping_count",
+                "blocked_count",
+                "zombie_count",
+                "thread_count",
+                "truncated",
+                "top",
+                "watch"
+              ],
+              "properties": {
+                "visibility": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "running_count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sleeping_count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "blocked_count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "zombie_count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "thread_count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "truncated": {
+                  "type": "boolean"
+                },
+                "top": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "pid",
+                      "start_time",
+                      "name",
+                      "state",
+                      "cpu_usage_ratio",
+                      "rss_bytes"
+                    ],
+                    "properties": {
+                      "pid": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "start_time": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "cpu_usage_ratio": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "rss_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                },
+                "watch": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "present",
+                      "count",
+                      "pids"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "present": {
+                        "type": "boolean"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "pids": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
         },
         "uptime": {
-          "$ref": "#/$defs/SectionMeta"
+          "allOf": [
+            {
+              "$ref": "#/$defs/SectionMeta"
+            },
+            {
+              "type": "object",
+              "required": [
+                "host_seconds",
+                "host_boot_time",
+                "agent_seconds",
+                "clock_adjusted"
+              ],
+              "properties": {
+                "host_seconds": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "host_boot_time": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "agent_seconds": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "clock_adjusted": {
+                  "type": "boolean"
+                }
+              }
+            }
+          ]
         },
         "health": {
           "type": "object",
@@ -433,7 +1256,45 @@
             "checks": {
               "type": "array",
               "items": {
-                "type": "object"
+                "type": "object",
+                "required": [
+                  "id",
+                  "status",
+                  "severity",
+                  "message",
+                  "since"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "稳定检查 id，如 cpu_saturation / memory_pressure / disk_space:/ / push_auth_failed / traffic_quota"
+                  },
+                  "status": {
+                    "$ref": "#/$defs/HealthStatus"
+                  },
+                  "severity": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "observed": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "threshold": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "since": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
               }
             }
           }
@@ -441,7 +1302,33 @@
         "events": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "required": [
+              "event_id",
+              "type",
+              "severity",
+              "occurred_at",
+              "details"
+            ],
+            "properties": {
+              "event_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              },
+              "occurred_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "details": {
+                "type": "object"
+              }
+            }
           }
         }
       }

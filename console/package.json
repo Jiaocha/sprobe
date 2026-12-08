@@ -7,7 +7,11 @@
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
-    "pages:dev": "wrangler pages dev --compatibility-date=2024-09-23 --d1=DB=sprobe-db ./dist"
+    "pages:dev": "wrangler pages dev --compatibility-date=2024-09-23 --d1=DB=sprobe-db ./dist",
+    "typecheck:functions": "tsc -p tsconfig.functions.json --noEmit",
+    "typecheck": "vue-tsc -b && tsc -p tsconfig.functions.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
+    "test": "node scripts/run_tests.mjs",
+    "check:size": "node scripts/check_size.mjs --max-kb 61"
   },
   "dependencies": {
     "lucide-vue-next": "^0.454.0",

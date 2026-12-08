@@ -3,13 +3,14 @@
 use crate::config::HealthConfig;
 use crate::snapshot::{
     CpuSection, FilesystemsSection, HealthCheckItem, HealthSection, HealthStatus, MemorySection,
-    ProcessesSection,
+    ProcessesSection, SectionStatus,
 };
 use chrono::{DateTime, Utc};
 
 /// 健康引擎上下文状态
 pub struct HealthEngine {
     config: HealthConfig,
+    traffic_warning_ratio: f64,
     current_status: HealthStatus,
     status_since: DateTime<Utc>,
     recovered_at: Option<DateTime<Utc>>,
@@ -21,11 +22,20 @@ impl HealthEngine {
         let now = Utc::now();
         Self {
             config,
+            traffic_warning_ratio: 0.80,
             current_status: HealthStatus::Ok,
             status_since: now,
             recovered_at: None,
             consecutive_ok_cycles: 0,
         }
+    }
+
+    /// 注入月度流量警戒阈值配置 (`network.cycle.warning_ratio`)
+    pub fn with_traffic_warning_ratio(mut self, warning_ratio: f64) -> Self {
+        if (0.0..1.0).contains(&warning_ratio) && warning_ratio > 0.0 {
+            self.traffic_warning_ratio = warning_ratio;
+        }
+        self
     }
 
     /// 针对当前快照分区执行健康评估
@@ -186,29 +196,66 @@ impl HealthEngine {
             });
         }
 
-        // 7. traffic_quota: 月度周期出站流量预算预警
+        // 7. traffic_quota: 月度周期出站流量预算预警（支持 warning_ratio / 90% 高位 / 100% 超限）
         if let Some(net) = network
             && let Some(ratio) = net.cycle_outbound_ratio
-            && ratio >= 0.80
         {
+            let warn_ratio = self.traffic_warning_ratio;
+            if ratio >= 1.0 {
+                checks.push(HealthCheckItem {
+                    id: "traffic_quota".to_string(),
+                    status: HealthStatus::Critical,
+                    severity: "critical".to_string(),
+                    message: format!("月度出站流量已达 {:.1}% (已超出 100% 限额)", ratio * 100.0),
+                    observed: Some(ratio),
+                    threshold: Some(1.0),
+                    since: now,
+                });
+            } else if ratio >= 0.90 {
+                checks.push(HealthCheckItem {
+                    id: "traffic_quota".to_string(),
+                    status: HealthStatus::Degraded,
+                    severity: "warning".to_string(),
+                    message: format!(
+                        "月度出站流量已使用 {:.1}% (超出 90% 高位警戒线)",
+                        ratio * 100.0
+                    ),
+                    observed: Some(ratio),
+                    threshold: Some(0.90),
+                    since: now,
+                });
+            } else if ratio >= warn_ratio {
+                checks.push(HealthCheckItem {
+                    id: "traffic_quota".to_string(),
+                    status: HealthStatus::Degraded,
+                    severity: "warning".to_string(),
+                    message: format!(
+                        "月度出站流量已使用 {:.1}% (超出 {:.0}% 预算警戒线)",
+                        ratio * 100.0,
+                        warn_ratio * 100.0
+                    ),
+                    observed: Some(ratio),
+                    threshold: Some(warn_ratio),
+                    since: now,
+                });
+            }
+        }
+
+        // 8. collector_degraded: 核心采集分区处于 Unsupported / Failed 状态时，不得伪报 ok
+        if matches!(
+            cpu.meta.status,
+            SectionStatus::Unsupported | SectionStatus::Failed
+        ) || matches!(
+            memory.meta.status,
+            SectionStatus::Unsupported | SectionStatus::Failed
+        ) {
             checks.push(HealthCheckItem {
-                id: "traffic_quota".to_string(),
-                status: if ratio >= 1.0 {
-                    HealthStatus::Critical
-                } else {
-                    HealthStatus::Degraded
-                },
-                severity: if ratio >= 1.0 {
-                    "critical".to_string()
-                } else {
-                    "warning".to_string()
-                },
-                message: format!(
-                    "月度出站流量已使用 {:.1}% (超出 80% 预算警戒线)",
-                    ratio * 100.0
-                ),
-                observed: Some(ratio),
-                threshold: Some(0.80),
+                id: "collector_degraded".to_string(),
+                status: HealthStatus::Degraded,
+                severity: "warning".to_string(),
+                message: "核心系统采集器处于不支持或失败降级状态".to_string(),
+                observed: None,
+                threshold: None,
                 since: now,
             });
         }

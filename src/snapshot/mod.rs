@@ -142,7 +142,7 @@ pub struct CpuSection {
     pub logical_count: usize,
     pub physical_count: usize,
     pub total: CpuTotal,
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[serde(default)]
     pub cores: Vec<CpuCore>,
 }
 
@@ -248,6 +248,22 @@ pub struct NetworkInterfaceItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LatencyTargetItem {
+    pub name: String,
+    pub address: String,
+    pub rtt_ms: Option<f64>,
+    pub loss_ratio: f64,
+    pub sampled_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkLatencySection {
+    #[serde(flatten)]
+    pub meta: SectionMeta,
+    pub targets: Vec<LatencyTargetItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkSection {
     #[serde(flatten)]
     pub meta: SectionMeta,
@@ -259,6 +275,8 @@ pub struct NetworkSection {
     pub cycle_limit_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub cycle_outbound_ratio: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub latency: Option<NetworkLatencySection>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

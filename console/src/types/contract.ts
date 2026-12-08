@@ -181,12 +181,31 @@ export interface NetworkInterfaceItem {
   transmit_utilization_ratio: number | null
 }
 
+export interface LatencyTargetItem {
+  name: string
+  address: string
+  rtt_ms: number | null
+  loss_ratio: number
+  sampled_at?: string
+}
+
+export interface NetworkLatencySection {
+  meta?: SectionMeta
+  targets: LatencyTargetItem[]
+}
+
 export interface NetworkSection extends SectionMeta {
   truncated: boolean
   interfaces: NetworkInterfaceItem[]
   cycle_outbound_bytes?: number | null
   cycle_limit_bytes?: number | null
   cycle_outbound_ratio?: number | null
+  latency?: NetworkLatencySection | null
+  physical_throughput?: {
+    receive: number | null
+    transmit: number | null
+    interfaceCount?: number
+  } | null
 }
 
 export interface LoadSection extends SectionMeta {
@@ -315,7 +334,9 @@ export interface IngestSuccessResponse {
   duplicates: number
   rejected: Array<{
     sequence: number
-    reason: string
+    code: string
+    message: string
+    retryable?: boolean
   }>
   server_time: string
 }
@@ -370,8 +391,8 @@ export interface NodeOverviewItem {
 
 export interface AgentRuntime {
   online: boolean
-  last_push_at: string
-  last_heartbeat_at: string
+  last_push_at: string | null
+  last_heartbeat_at: string | null
   wal_snapshots: number
 }
 
@@ -381,5 +402,84 @@ export interface NodeDetailResponse {
   view: 'public' | 'full'
   agent_runtime: AgentRuntime
   snapshot: Snapshot
+  history?: HistoryResponse
+}
+
+// ── 只读 API 线上信封（与 docs/frontend/sprobe_v1_2.md 6.2/6.4 对齐） ──
+
+export interface OverviewKpis {
+  cpu_usage_ratio: number | null
+  memory_usage_ratio: number | null
+  load_average_1m: number | null
+  uptime_seconds: number | null
+}
+
+/** 总览节点的线上字段（文档口径；`console` 为本版 UI 扩展块，public 视图不返回） */
+export interface NodeOverviewWireItem {
+  agent_id: string
+  display_name: string
+  os: string
+  arch: string
+  labels: Record<string, string>
+  health: { status: HealthStatus; since: string | null }
+  kpis: OverviewKpis
+  collected_at: string | null
+  online: boolean
+  console?: {
+    hostname?: string | null
+    last_seen?: string | null
+    last_push_at?: string | null
+    last_heartbeat_at?: string | null
+    wal_snapshots?: number
+    disk_usage_ratio?: number | null
+    network_rx_bytes_per_sec?: number | null
+    network_tx_bytes_per_sec?: number | null
+    physical_interface_count?: number
+    cycle_outbound_bytes?: number | null
+    cycle_limit_bytes?: number | null
+    cycle_outbound_ratio?: number | null
+  }
+}
+
+export interface OverviewSummary {
+  total: number
+  online: number
+  offline: number
+  health: { ok: number; degraded: number; critical: number; unknown: number }
+  alerts: { cpu_high: number; memory_high: number; disk_high: number }
+}
+
+export interface OverviewResponse {
+  schema_version: '1.0'
+  generated_at: string
+  view: 'public' | 'full'
+  summary: OverviewSummary
+  nodes: NodeOverviewWireItem[]
+  next_cursor: string | null
+}
+
+export interface HistoryPoint {
+  ts: string
+  cpu_usage_ratio: number | null
+  cpu_iowait_ratio: number | null
+  cpu_steal_ratio: number | null
+  memory_usage_ratio: number | null
+  memory_used_bytes: number | null
+  memory_cached_bytes: number | null
+  swap_used_bytes: number | null
+  load_average_1m: number | null
+  receive_bytes_per_second: number | null
+  transmit_bytes_per_second: number | null
+}
+
+export interface HistoryResponse {
+  schema_version: '1.0'
+  generated_at: string
+  agent_id: string
+  window: '15m' | '1h' | '6h' | '24h'
+  step: '60s' | '300s'
+  network_aggregation: 'physical_only'
+  points: HistoryPoint[]
+  truncated: boolean
 }
 

@@ -2,13 +2,11 @@
 
 use chrono::Utc;
 use clap::Parser;
+use sprobe::collectors::{
+    HostCollector, load_or_create_agent_id, load_state_sequence, save_state_sequence,
+};
 use sprobe::config::SprobeConfig;
 use sprobe::exit_codes::*;
-use sprobe::snapshot::{
-    AgentMeta, CollectionMeta, DisksSection, EventItem, FilesystemsSection, LoadSection,
-    NetworkSection, ProcessesSection, Quality, SectionMeta, SectionStatus, Snapshot,
-};
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use uuid::Uuid;
@@ -200,181 +198,58 @@ fn main() -> ExitCode {
     // --once: 单次快照真实采集输出
     if args.once {
         eprintln!(
-            "[INFO] 正在以单次采样模式运行 (sample_window: {}s, raw: {})...",
-            args.sample_window, args.raw
+            "[INFO] 正在以单次采样模式运行 (sample_window: {}s, raw: {}, no_state: {})...",
+            args.sample_window, args.raw, args.no_state
         );
 
-        let now = Utc::now();
-
-        let uptime_collector = sprobe::collectors::UptimeCollector::new();
-        let (uptime_section, boot_time) = uptime_collector.collect().expect("开机时长采集失败");
-        let host_meta = sprobe::collectors::collect_host_meta(boot_time);
-
-        let dummy_section_meta = SectionMeta {
-            status: SectionStatus::Ok,
-            quality: Quality::Measured,
-            sampled_at: now,
-            age_seconds: 0.0,
-            errors: Vec::new(),
+        let data_dir = PathBuf::from(&config.storage.wal.dir);
+        let agent_id = load_or_create_agent_id(&data_dir, !args.no_state);
+        let instance_id = Uuid::new_v4();
+        let sequence = if args.no_state {
+            1
+        } else {
+            let next = load_state_sequence(&data_dir, &config.agent.state_file) + 1;
+            save_state_sequence(&data_dir, &config.agent.state_file, next);
+            next
         };
 
-        #[cfg(windows)]
-        let (cpu_section, memory_section, fs_section, proc_section) = {
-            let mut cpu_collector = sprobe::collectors::WindowsCpuCollector::new();
-            let mem_collector = sprobe::collectors::WindowsMemoryCollector::new();
-            let fs_collector = sprobe::collectors::WindowsFilesystemCollector::new();
-            let proc_collector = sprobe::collectors::WindowsProcessCollector::new();
+        let mut collector = HostCollector::new();
+        if !args.raw && args.sample_window > 0 {
+            collector.warmup(&config);
+            std::thread::sleep(std::time::Duration::from_secs(args.sample_window));
+        }
 
-            // 首次采样建立基线
-            let _ = cpu_collector.collect();
-
-            if !args.raw && args.sample_window > 0 {
-                std::thread::sleep(std::time::Duration::from_secs(args.sample_window));
-            }
-
-            let cpu = cpu_collector.collect().expect("Windows CPU 真实采集失败");
-            let memory = mem_collector.collect().expect("Windows 内存真实采集失败");
-            let fs = fs_collector
-                .collect()
-                .expect("Windows 文件系统真实采集失败");
-            let proc = proc_collector
-                .collect(config.processes.top_n, &config.processes.watch)
-                .unwrap_or_else(|_| ProcessesSection {
-                    meta: dummy_section_meta.clone(),
-                    visibility: "full".to_string(),
-                    count: 0,
-                    running_count: 0,
-                    sleeping_count: 0,
-                    blocked_count: 0,
-                    zombie_count: 0,
-                    thread_count: 0,
-                    truncated: false,
-                    top: Vec::new(),
-                    watch: Vec::new(),
-                });
-            (cpu, memory, fs, proc)
-        };
-
-        #[cfg(target_os = "linux")]
-        let (cpu_section, memory_section, fs_section, proc_section) = {
-            let mut cpu_collector = sprobe::collectors::LinuxCpuCollector::new();
-            let mem_collector = sprobe::collectors::LinuxMemoryCollector::new();
-            let fs_collector = sprobe::collectors::LinuxFilesystemCollector::new();
-            let proc_collector = sprobe::collectors::LinuxProcessCollector::new();
-
-            let _ = cpu_collector.collect();
-            if !args.raw && args.sample_window > 0 {
-                std::thread::sleep(std::time::Duration::from_secs(args.sample_window));
-            }
-            let cpu = cpu_collector.collect().expect("Linux CPU 真实采集失败");
-            let memory = mem_collector.collect().expect("Linux 内存真实采集失败");
-            let fs = fs_collector.collect().expect("Linux 文件系统真实采集失败");
-            let proc = proc_collector
-                .collect(config.processes.top_n, &config.processes.watch)
-                .unwrap_or_else(|_| ProcessesSection {
-                    meta: dummy_section_meta.clone(),
-                    visibility: "full".to_string(),
-                    count: 0,
-                    running_count: 0,
-                    sleeping_count: 0,
-                    blocked_count: 0,
-                    zombie_count: 0,
-                    thread_count: 0,
-                    truncated: false,
-                    top: Vec::new(),
-                    watch: Vec::new(),
-                });
-            (cpu, memory, fs, proc)
-        };
-
-        #[cfg(not(any(windows, target_os = "linux")))]
-        let (cpu_section, memory_section, fs_section, proc_section) = {
-            let mut cpu = sprobe::collectors::FallbackCpuCollector::new();
-            let mem = sprobe::collectors::FallbackMemoryCollector::new();
-            let fs = sprobe::collectors::FallbackFilesystemCollector::new();
-            let proc = sprobe::collectors::FallbackProcessCollector::new();
-            (
-                cpu.collect().unwrap(),
-                mem.collect().unwrap(),
-                fs.collect().unwrap(),
-                proc.collect(config.processes.top_n, &config.processes.watch)
-                    .unwrap(),
+        let mut traffic_mgr = if args.no_state {
+            sprobe::collectors::network::CycleTrafficManager::new(
+                config.network.cycle.cycle_start_day,
+            )
+        } else {
+            sprobe::collectors::network::CycleTrafficManager::load_or_init(
+                &data_dir,
+                config.network.cycle.cycle_start_day,
             )
         };
+        let mut health_engine = sprobe::health::HealthEngine::new(config.health.clone())
+            .with_traffic_warning_ratio(config.network.cycle.warning_ratio);
 
-        let dummy_section_meta = SectionMeta {
-            status: SectionStatus::Ok,
-            quality: Quality::Measured,
-            sampled_at: now,
-            age_seconds: 0.0,
-            errors: Vec::new(),
-        };
-
-        let network_section = NetworkSection {
-            meta: dummy_section_meta.clone(),
-            truncated: false,
-            interfaces: Vec::new(),
-            cycle_outbound_bytes: None,
-            cycle_limit_bytes: None,
-            cycle_outbound_ratio: None,
-        };
-
-        let mut health_engine = sprobe::health::HealthEngine::new(config.health.clone());
-        let health_section = health_engine.evaluate_with_network(
-            &cpu_section,
-            &memory_section,
-            &fs_section,
-            &proc_section,
-            Some(&network_section),
+        let persist_dir = (!args.no_state).then_some(data_dir.as_path());
+        let snapshot = match collector.collect_snapshot(
+            sequence,
+            args.raw,
+            agent_id,
+            instance_id,
+            &config,
+            &mut health_engine,
+            &mut traffic_mgr,
+            persist_dir,
             0,
             false,
-        );
-
-        let snapshot = Snapshot {
-            schema_version: "1.0".to_string(),
-            snapshot_id: Uuid::new_v4(),
-            sequence: 1,
-            collected_at: now,
-            agent: AgentMeta {
-                agent_id: Uuid::new_v4(),
-                instance_id: Uuid::new_v4(),
-                version: env!("CARGO_PKG_VERSION").to_string(),
-                hostname: config.agent.hostname.clone(),
-                os: std::env::consts::OS.to_string(),
-                arch: std::env::consts::ARCH.to_string(),
-                labels: config.agent.labels.clone(),
-            },
-            host: host_meta,
-            collection: CollectionMeta {
-                interval_seconds: config.collect.fast_interval_seconds,
-                warmup: false,
-                partial: false,
-                capabilities: Default::default(),
-                unsupported_reasons: HashMap::new(),
-            },
-            cpu: cpu_section,
-            memory: memory_section,
-            filesystems: fs_section,
-            disks: DisksSection {
-                meta: dummy_section_meta.clone(),
-                truncated: false,
-                items: Vec::new(),
-            },
-            network: network_section,
-            load: LoadSection {
-                meta: dummy_section_meta.clone(),
-                average_1m: Some(0.5),
-                average_5m: Some(0.5),
-                average_15m: Some(0.5),
-                average_1m_per_core: Some(0.1),
-                processes_running: 1,
-                processes_blocked: 0,
-                processor_queue_length: None,
-            },
-            processes: proc_section,
-            uptime: uptime_section,
-            health: health_section,
-            events: Vec::<EventItem>::new(),
+        ) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("[ERROR] 单次快照采集失败: {e}");
+                return ExitCode::from(EXIT_RUNTIME_ERROR as u8);
+            }
         };
 
         let json_str = serde_json::to_string_pretty(&snapshot).expect("序列化真实快照失败");
@@ -388,19 +263,42 @@ fn main() -> ExitCode {
         env!("CARGO_PKG_VERSION")
     );
 
-    // 1. 确定 agent_id 与 instance_id
+    // 0. 校验平台支持性与前置条件（退出码 4 / 5）
+    if let Err((code, msg)) = sprobe::cli::check_runtime_prerequisites(&config) {
+        eprintln!("[ERROR] {msg}");
+        return ExitCode::from(code as u8);
+    }
+
+    // 1. 获取单实例独占锁（退出码 3）
     let data_dir = PathBuf::from(&config.storage.wal.dir);
-    let agent_id = get_or_create_agent_id(&data_dir);
+    let _instance_lock = match sprobe::cli::InstanceLock::acquire(&data_dir) {
+        Ok(lock) => lock,
+        Err(sprobe::cli::LockError::AlreadyRunning) => {
+            eprintln!(
+                "[ERROR] 同数据目录 ({}) 已有 Sprobe 实例运行，拒绝重复启动",
+                data_dir.display()
+            );
+            return ExitCode::from(EXIT_ALREADY_RUNNING as u8);
+        }
+        Err(sprobe::cli::LockError::Io(e)) => {
+            eprintln!("[ERROR] 获取单实例锁失败: {e}");
+            return ExitCode::from(EXIT_RUNTIME_ERROR as u8);
+        }
+    };
+
+    // 2. 确定 agent_id 与 instance_id
+    let agent_id = load_or_create_agent_id(&data_dir, true);
     let instance_id = Uuid::new_v4();
     println!(
         "[INFO] 探针身份: agent_id={}, instance_id={}",
         agent_id, instance_id
     );
 
-    // 2. 初始化 WAL
-    let mut wal = match sprobe::wal::WalManager::open(
+    // 3. 初始化 WAL 并恢复未确认快照（自动隔离损坏段）
+    let mut wal_mgr = match sprobe::wal::WalManager::open_with_max_age(
         &data_dir,
         config.storage.wal.max_bytes,
+        config.storage.wal.max_age_seconds,
         &config.storage.wal.fsync,
     ) {
         Ok(w) => w,
@@ -410,11 +308,18 @@ fn main() -> ExitCode {
         }
     };
 
-    // 3. 检查是否有未 Ack 的快照需要补发
-    let recovered = wal.recover_snapshots().unwrap_or_default();
-    if !recovered.is_empty() {
-        println!("[INFO] 从 WAL 恢复了 {} 个待重放快照", recovered.len());
+    let (recovered_wal, corrupt_count) = wal_mgr.recover_and_quarantine().unwrap_or_default();
+    if corrupt_count > 0 {
+        eprintln!("[WARN] 检测到 {corrupt_count} 个损坏 WAL 分段，已移入 quarantine/ 隔离");
     }
+    if !recovered_wal.is_empty() {
+        println!("[INFO] 从 WAL 恢复了 {} 个待重放快照", recovered_wal.len());
+    }
+
+    let initial_acked_seq = wal_mgr.acked_sequence();
+    let initial_wal_pending = wal_mgr.pending_count();
+    let initial_wal_bytes = wal_mgr.total_bytes();
+    let wal_arc = std::sync::Arc::new(std::sync::Mutex::new(wal_mgr));
 
     // 4. 初始化上报客户端
     let push_client = if config.output.push.enabled {
@@ -428,7 +333,7 @@ fn main() -> ExitCode {
         .or_else(|| std::env::var("SPROBE_TOKEN").ok());
 
         match sprobe::output::push::PushClient::new(&config.output.push, token) {
-            Ok(c) => Some(c),
+            Ok(c) => Some(std::sync::Arc::new(c)),
             Err(e) => {
                 eprintln!("[WARN] 初始化 PushClient 失败: {e}");
                 None
@@ -438,64 +343,53 @@ fn main() -> ExitCode {
         None
     };
 
-    // 5. 设置信号监听
-    let running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let r = running.clone();
+    // 5. 设置信号监听（条件变量瞬时唤醒 + 二次信号强退）
+    let scheduler = sprobe::scheduler::Scheduler::new(config.collect.clone());
+    let stop_signal = sprobe::scheduler::StopSignal::new();
+    let push_wake = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+
+    let stop_sig_clone = stop_signal.clone();
+    let push_wake_sig = std::sync::Arc::clone(&push_wake);
+    let signal_hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     if let Err(e) = ctrlc::set_handler(move || {
+        let hits = signal_hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if hits >= 1 {
+            eprintln!("\n[WARN] 收到第二次退出信号，立即退出");
+            std::process::exit(EXIT_RUNTIME_ERROR);
+        }
         println!("\n[INFO] 接收到退出信号，正在优雅关闭探针...");
-        r.store(false, std::sync::atomic::Ordering::SeqCst);
+        stop_sig_clone.trigger();
+        let (lock, cvar) = &*push_wake_sig;
+        if let Ok(mut woken) = lock.lock() {
+            *woken = true;
+            cvar.notify_all();
+        }
     }) {
         eprintln!("[WARN] 无法设置信号处理器: {e}");
     }
 
-    // 6. 初始化采集器
-    let uptime_collector = sprobe::collectors::UptimeCollector::new();
-
-    #[cfg(windows)]
-    let (mut cpu_collector, mem_collector, fs_collector, proc_collector) = (
-        sprobe::collectors::WindowsCpuCollector::new(),
-        sprobe::collectors::WindowsMemoryCollector::new(),
-        sprobe::collectors::WindowsFilesystemCollector::new(),
-        sprobe::collectors::WindowsProcessCollector::new(),
-    );
-
-    #[cfg(target_os = "linux")]
-    let (mut cpu_collector, mem_collector, fs_collector, proc_collector) = (
-        sprobe::collectors::LinuxCpuCollector::new(),
-        sprobe::collectors::LinuxMemoryCollector::new(),
-        sprobe::collectors::LinuxFilesystemCollector::new(),
-        sprobe::collectors::LinuxProcessCollector::new(),
-    );
-
-    #[cfg(not(any(windows, target_os = "linux")))]
-    let (mut cpu_collector, mem_collector, fs_collector, proc_collector) = (
-        sprobe::collectors::FallbackCpuCollector::new(),
-        sprobe::collectors::FallbackMemoryCollector::new(),
-        sprobe::collectors::FallbackFilesystemCollector::new(),
-        sprobe::collectors::FallbackProcessCollector::new(),
-    );
-
-    // 首次采集（Warmup 基线）
+    // 6. 初始化统一真实采集引擎并预热第 0 轮基线
+    let mut collector = HostCollector::new();
     println!("[INFO] 执行第 0 轮基线采样...");
-    let _ = cpu_collector.collect();
+    collector.warmup(&config);
 
-    let mut sequence: u64 = wal.acked_sequence();
+    let mut sequence: u64 =
+        initial_acked_seq.max(load_state_sequence(&data_dir, &config.agent.state_file));
     let interval = std::time::Duration::from_secs(config.collect.fast_interval_seconds);
 
-    // 初始化月度周期流量管理器
     let mut traffic_mgr = sprobe::collectors::network::CycleTrafficManager::load_or_init(
         &data_dir,
         config.network.cycle.cycle_start_day,
     );
 
-    // 启动嵌入式 Prometheus & 本地微型 HTTP 服务
+    // 7. 启动嵌入式 Prometheus & 本地微型 HTTP 服务（阻塞 accept，零忙轮询）
     let http_state = sprobe::http::HttpServerState {
         latest_snapshot: std::sync::Arc::new(std::sync::RwLock::new(None)),
         ready: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         warmup: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         commit: env!("CARGO_PKG_VERSION").to_string(),
-        wal_snapshots: std::sync::Arc::new(std::sync::RwLock::new(wal.pending_count())),
-        wal_bytes: std::sync::Arc::new(std::sync::RwLock::new(0)),
+        wal_snapshots: std::sync::Arc::new(std::sync::RwLock::new(initial_wal_pending)),
+        wal_bytes: std::sync::Arc::new(std::sync::RwLock::new(initial_wal_bytes)),
     };
 
     let http_server_handle = if config.output.prometheus.enabled {
@@ -520,223 +414,169 @@ fn main() -> ExitCode {
         None
     };
 
-    println!(
-        "[INFO] 探针已就绪，调度周期: {}s, 推送目标: {}",
-        config.collect.fast_interval_seconds, config.output.push.endpoint
-    );
+    // 8. 共享无锁原子状态与三通道隔离线程（采集 / 推送 / 心跳）
+    let wal_pending_atomic =
+        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(initial_wal_pending));
+    let push_auth_failed_atomic = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let latest_sequence_atomic = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(sequence));
+    let latest_health_code_atomic = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+    let agent_start_instant = std::time::Instant::now();
 
-    let dummy_section_meta = SectionMeta {
-        status: SectionStatus::Ok,
-        quality: Quality::Measured,
-        sampled_at: Utc::now(),
-        age_seconds: 0.0,
-        errors: Vec::new(),
-    };
+    let (snap_tx, snap_rx) = std::sync::mpsc::sync_channel::<sprobe::snapshot::Snapshot>(64);
 
-    let mut health_engine = sprobe::health::HealthEngine::new(config.health.clone());
-    let mut last_push_auth_failed = false;
-    let mut last_heartbeat = std::time::Instant::now();
-    let heartbeat_interval =
-        std::time::Duration::from_secs(config.output.push.heartbeat_interval_seconds);
+    // 通道 2：独立推送线程（组批 + 退避 + 熔断 + WAL 有序回放）
+    let push_handle = push_client.as_ref().map(|client| {
+        let client = std::sync::Arc::clone(client);
+        let push_cfg = config.output.push.clone();
+        let wal = std::sync::Arc::clone(&wal_arc);
+        let stop = stop_signal.clone();
+        let wake = std::sync::Arc::clone(&push_wake);
+        let auth_failed = std::sync::Arc::clone(&push_auth_failed_atomic);
+        let wal_pending_shared = std::sync::Arc::clone(&wal_pending_atomic);
+        let http_st = http_state.clone();
 
-    while running.load(std::sync::atomic::Ordering::SeqCst) {
-        // 等待一个周期（按 200ms 分片轮询，响应优雅停机）
-        let start = std::time::Instant::now();
-        while start.elapsed() < interval {
-            if !running.load(std::sync::atomic::Ordering::SeqCst) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
+        std::thread::spawn(move || {
+            let mut pipeline =
+                sprobe::output::PushPipeline::new(&push_cfg, agent_id, instance_id, recovered_wal);
+            let poll_sleep = std::time::Duration::from_secs(push_cfg.interval_seconds.clamp(1, 5));
 
-        if !running.load(std::sync::atomic::Ordering::SeqCst) {
-            break;
-        }
+            loop {
+                while let Ok(snap) = snap_rx.try_recv() {
+                    pipeline.enqueue(snap);
+                }
 
-        sequence += 1;
-        let now = Utc::now();
-        let (uptime_section, boot_time) = match uptime_collector.collect() {
-            Ok(u) => u,
-            Err(_) => continue,
-        };
-        let host_meta = sprobe::collectors::collect_host_meta(boot_time);
+                let wal_pending_now = wal.lock().map(|w| w.pending_count()).unwrap_or(0);
+                if wal_pending_now > pipeline.in_memory_pending() as u64 {
+                    pipeline.mark_wal_backlog();
+                }
 
-        let cpu = match cpu_collector.collect() {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("[WARN] CPU 采集失败: {e}");
-                continue;
-            }
-        };
+                let outcome = pipeline.tick(&*client, &wal, false);
+                auth_failed.store(pipeline.is_auth_failed(), std::sync::atomic::Ordering::SeqCst);
 
-        let memory = match mem_collector.collect() {
-            Ok(m) => m,
-            Err(e) => {
-                eprintln!("[WARN] 内存采集失败: {e}");
-                continue;
-            }
-        };
+                if let Ok(guard) = wal.lock() {
+                    let pending = guard.pending_count();
+                    let bytes = guard.total_bytes();
+                    wal_pending_shared.store(pending, std::sync::atomic::Ordering::SeqCst);
+                    *http_st.wal_snapshots.write().unwrap() = pending;
+                    *http_st.wal_bytes.write().unwrap() = bytes;
+                }
 
-        let filesystems = fs_collector
-            .collect()
-            .unwrap_or_else(|_| FilesystemsSection {
-                meta: dummy_section_meta.clone(),
-                truncated: false,
-                items: Vec::new(),
-            });
-
-        let proc_section = proc_collector
-            .collect(config.processes.top_n, &config.processes.watch)
-            .unwrap_or_else(|_| ProcessesSection {
-                meta: dummy_section_meta.clone(),
-                visibility: "full".to_string(),
-                count: 0,
-                running_count: 0,
-                sleeping_count: 0,
-                blocked_count: 0,
-                zombie_count: 0,
-                thread_count: 0,
-                truncated: false,
-                top: Vec::new(),
-                watch: Vec::new(),
-            });
-
-        // 周期出账流量统计（借鉴 Nezha Cycle Traffic 机制）
-        let mut network_section = NetworkSection {
-            meta: dummy_section_meta.clone(),
-            truncated: false,
-            interfaces: Vec::new(),
-            cycle_outbound_bytes: None,
-            cycle_limit_bytes: None,
-            cycle_outbound_ratio: None,
-        };
-
-        if config.network.cycle.enabled {
-            // 计算当前出站流量总计（若无实际网卡，保持稳态递增测试）
-            let total_tx = sequence * 1024 * 1024 * 10; // 模拟或真实递增 10 MiB
-            traffic_mgr.update(total_tx, now, config.network.cycle.cycle_start_day);
-            traffic_mgr.save(&data_dir);
-
-            network_section.cycle_outbound_bytes = Some(traffic_mgr.cycle_outbound_bytes);
-            if config.network.cycle.monthly_outbound_limit_bytes > 0 {
-                network_section.cycle_limit_bytes =
-                    Some(config.network.cycle.monthly_outbound_limit_bytes);
-                network_section.cycle_outbound_ratio = Some(
-                    traffic_mgr.cycle_outbound_bytes as f64
-                        / config.network.cycle.monthly_outbound_limit_bytes as f64,
-                );
-            }
-        }
-
-        let health_section = health_engine.evaluate_with_network(
-            &cpu,
-            &memory,
-            &filesystems,
-            &proc_section,
-            Some(&network_section),
-            wal.pending_count(),
-            last_push_auth_failed,
-        );
-
-        let snapshot = Snapshot {
-            schema_version: "1.0".to_string(),
-            snapshot_id: Uuid::new_v4(),
-            sequence,
-            collected_at: now,
-            agent: AgentMeta {
-                agent_id,
-                instance_id,
-                version: env!("CARGO_PKG_VERSION").to_string(),
-                hostname: config.agent.hostname.clone(),
-                os: std::env::consts::OS.to_string(),
-                arch: std::env::consts::ARCH.to_string(),
-                labels: config.agent.labels.clone(),
-            },
-            host: host_meta,
-            collection: CollectionMeta {
-                interval_seconds: config.collect.fast_interval_seconds,
-                warmup: false,
-                partial: false,
-                capabilities: Default::default(),
-                unsupported_reasons: HashMap::new(),
-            },
-            cpu,
-            memory,
-            filesystems,
-            disks: DisksSection {
-                meta: dummy_section_meta.clone(),
-                truncated: false,
-                items: Vec::new(),
-            },
-            network: network_section,
-            load: LoadSection {
-                meta: dummy_section_meta.clone(),
-                average_1m: Some(0.5),
-                average_5m: Some(0.5),
-                average_15m: Some(0.5),
-                average_1m_per_core: Some(0.1),
-                processes_running: 1,
-                processes_blocked: 0,
-                processor_queue_length: None,
-            },
-            processes: proc_section,
-            uptime: uptime_section,
-            health: health_section,
-            events: Vec::<EventItem>::new(),
-        };
-
-        // 更新 HTTP 服务端状态
-        http_state
-            .warmup
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        *http_state.latest_snapshot.write().unwrap() = Some(snapshot.clone());
-        *http_state.wal_snapshots.write().unwrap() = wal.pending_count();
-
-        // 写入 WAL
-        if let Err(e) = wal.append_snapshot(&snapshot) {
-            eprintln!("[ERROR] 写入 WAL 失败: {e}");
-        }
-
-        // 推送快照
-        if let Some(ref client) = push_client {
-            let batch_id = Uuid::new_v4();
-            match client.push_snapshots(agent_id, instance_id, batch_id, vec![snapshot.clone()]) {
-                Ok(resp) => {
-                    last_push_auth_failed = false;
-                    if resp.status == "accepted" {
-                        let _ = wal.update_ack_watermark(sequence);
+                let mut push_again_immediately = false;
+                match outcome {
+                    sprobe::output::TickOutcome::Sent {
+                        seq_first,
+                        seq_last,
+                        accepted,
+                        duplicates,
+                        ..
+                    } => {
                         println!(
-                            "[PUSH] 快照 seq={} 已推送并确认 (CPU: {:.1}%, 内存: {:.1}%)",
-                            sequence,
-                            snapshot.cpu.total.usage_ratio * 100.0,
-                            snapshot.memory.usage_ratio * 100.0
+                            "[PUSH] 快照批次 seq={}..{} 已推送确认 (accepted={}, duplicates={})",
+                            seq_first, seq_last, accepted, duplicates
+                        );
+                        if pipeline.in_memory_pending() >= push_cfg.batch_max_snapshots.max(1)
+                            || wal_pending_shared.load(std::sync::atomic::Ordering::SeqCst) > 0
+                        {
+                            push_again_immediately = true;
+                        }
+                    }
+                    sprobe::output::TickOutcome::AuthFailed => {
+                        eprintln!("[ERROR] 推送认证失败 (401/403)，已锁存 critical 并停止重试");
+                    }
+                    sprobe::output::TickOutcome::ConflictDropped {
+                        seq_first,
+                        seq_last,
+                    } => {
+                        eprintln!(
+                            "[WARN] 批次 seq={}..{} 发生 409 冲突，已跳过避免重复重试",
+                            seq_first, seq_last
                         );
                     }
-                }
-                Err(e) => {
-                    if let sprobe::output::push::PushError::ServerError { status, .. } = &e
-                        && (status.as_u16() == 401 || status.as_u16() == 403)
-                    {
-                        last_push_auth_failed = true;
+                    sprobe::output::TickOutcome::TransientError {
+                        status_or_kind,
+                        retry_in_secs,
+                        circuit_opened,
+                    } => {
+                        eprintln!(
+                            "[WARN] 推送临时失败 ({status_or_kind})，将在 {retry_in_secs}s 后重试 (熔断开启={circuit_opened})"
+                        );
                     }
-                    eprintln!("[WARN] 推送失败 (已由 WAL 缓冲): {e}");
+                    sprobe::output::TickOutcome::PermanentRejected {
+                        seq_first,
+                        seq_last,
+                        status,
+                    } => {
+                        eprintln!(
+                            "[WARN] 批次 seq={}..{} 永久被拒 (HTTP {status})，已隔离到 WAL rejected/",
+                            seq_first, seq_last
+                        );
+                    }
+                    _ => {}
+                }
+
+                if stop.is_stopped() {
+                    break;
+                }
+                if push_again_immediately {
+                    continue;
+                }
+
+                let (lock, cvar) = &*wake;
+                let mut guard = lock.lock().unwrap();
+                while !*guard && !stop.is_stopped() {
+                    let (g, res) = cvar.wait_timeout(guard, poll_sleep).unwrap();
+                    guard = g;
+                    if res.timed_out() {
+                        break;
+                    }
+                }
+                *guard = false;
+                if stop.is_stopped() {
+                    break;
                 }
             }
 
-            // 独立心跳调度
-            if last_heartbeat.elapsed() >= heartbeat_interval {
+            // 优雅停机：最后尝试排空并强制刷新在途批次
+            while let Ok(snap) = snap_rx.try_recv() {
+                pipeline.enqueue(snap);
+            }
+            let _ = pipeline.tick(&*client, &wal, true);
+        })
+    });
+
+    // 通道 3：独立心跳线程（不阻塞采集或推送退避/熔断）
+    let heartbeat_handle = push_client.as_ref().map(|client| {
+        let client = std::sync::Arc::clone(client);
+        let hb_interval =
+            std::time::Duration::from_secs(config.output.push.heartbeat_interval_seconds.max(1));
+        let stop = stop_signal.clone();
+        let seq_shared = std::sync::Arc::clone(&latest_sequence_atomic);
+        let wal_pending_shared = std::sync::Arc::clone(&wal_pending_atomic);
+        let health_code_shared = std::sync::Arc::clone(&latest_health_code_atomic);
+        let warmup_shared = std::sync::Arc::clone(&http_state.warmup);
+
+        std::thread::spawn(move || {
+            while !stop.wait_or_stop(hb_interval) {
+                let code = health_code_shared.load(std::sync::atomic::Ordering::SeqCst);
+                let health_status = match code {
+                    0 => sprobe::snapshot::HealthStatus::Ok,
+                    1 => sprobe::snapshot::HealthStatus::Degraded,
+                    2 => sprobe::snapshot::HealthStatus::Critical,
+                    _ => sprobe::snapshot::HealthStatus::Unknown,
+                };
+                let is_warmup = warmup_shared.load(std::sync::atomic::Ordering::SeqCst);
                 let hb_req = sprobe::output::HeartbeatRequest {
                     schema_version: "1.0".to_string(),
                     agent_id,
                     instance_id,
                     sent_at: Utc::now(),
-                    uptime_seconds: snapshot.uptime.agent_seconds,
+                    uptime_seconds: agent_start_instant.elapsed().as_secs_f64(),
                     ready: true,
-                    warmup: false,
-                    health_status: snapshot.health.status,
-                    health_status_code: snapshot.health.status_code,
-                    last_sequence: sequence,
-                    wal_snapshots: wal.pending_count(),
+                    warmup: is_warmup,
+                    health_status,
+                    health_status_code: code,
+                    last_sequence: seq_shared.load(std::sync::atomic::Ordering::SeqCst),
+                    wal_snapshots: wal_pending_shared.load(std::sync::atomic::Ordering::SeqCst),
                 };
                 match client.send_heartbeat(&hb_req) {
                     Ok(_) => {
@@ -746,31 +586,95 @@ fn main() -> ExitCode {
                         eprintln!("[WARN] 独立心跳发送失败: {e}");
                     }
                 }
-                last_heartbeat = std::time::Instant::now();
             }
-        }
+        })
+    });
+
+    println!(
+        "[INFO] 探针已就绪，调度周期: {}s, 推送目标: {}",
+        config.collect.fast_interval_seconds, config.output.push.endpoint
+    );
+
+    let mut health_engine = sprobe::health::HealthEngine::new(config.health.clone())
+        .with_traffic_warning_ratio(config.network.cycle.warning_ratio);
+
+    // 通道 1：主采集调度循环（使用 CAS 防重入与 Condvar 等待，完全不受推送阻塞影响）
+    while !stop_signal.wait_or_stop(interval) {
+        let auth_failed_now = push_auth_failed_atomic.load(std::sync::atomic::Ordering::SeqCst);
+        let wal_pending_now = wal_pending_atomic.load(std::sync::atomic::Ordering::SeqCst);
+
+        scheduler.tick_fast(|| {
+            sequence += 1;
+            save_state_sequence(&data_dir, &config.agent.state_file, sequence);
+
+            let snapshot = match collector.collect_snapshot(
+                sequence,
+                false,
+                agent_id,
+                instance_id,
+                &config,
+                &mut health_engine,
+                &mut traffic_mgr,
+                Some(&data_dir),
+                wal_pending_now,
+                auth_failed_now,
+            ) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("[WARN] 本轮快照采集失败: {e}");
+                    return;
+                }
+            };
+
+            latest_sequence_atomic.store(sequence, std::sync::atomic::Ordering::SeqCst);
+            latest_health_code_atomic.store(
+                snapshot.health.status_code,
+                std::sync::atomic::Ordering::SeqCst,
+            );
+
+            // 更新 HTTP 服务端状态
+            http_state
+                .warmup
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            *http_state.latest_snapshot.write().unwrap() = Some(snapshot.clone());
+
+            // 先写 WAL（短锁无网络 I/O）
+            if let Ok(mut guard) = wal_arc.lock() {
+                if let Err(e) = guard.append_snapshot(&snapshot) {
+                    eprintln!("[ERROR] 写入 WAL 失败: {e}");
+                }
+                let pending = guard.pending_count();
+                let bytes = guard.total_bytes();
+                wal_pending_atomic.store(pending, std::sync::atomic::Ordering::SeqCst);
+                *http_state.wal_snapshots.write().unwrap() = pending;
+                *http_state.wal_bytes.write().unwrap() = bytes;
+            }
+
+            // 投入有界队列并唤醒推送线程；队列满时 WAL 已落盘，不会丢数据也不会阻塞采集
+            let _ = snap_tx.try_send(snapshot);
+            let (lock, cvar) = &*push_wake;
+            if let Ok(mut woken) = lock.lock() {
+                *woken = true;
+                cvar.notify_one();
+            }
+        });
     }
 
-    // 优雅退出：停止 HTTP 服务并刷盘 WAL
+    // 优雅退出：按预算停止后台线程、HTTP 服务并刷盘 WAL
+    if let Some(h) = push_handle {
+        let _ = h.join();
+    }
+    if let Some(h) = heartbeat_handle {
+        let _ = h.join();
+    }
     if let Some(handle) = http_server_handle {
         println!("[INFO] 正在关闭本地 HTTP 服务...");
         handle.stop();
     }
     println!("[INFO] 正在同步 WAL 数据...");
-    let _ = wal.sync();
+    if let Ok(mut guard) = wal_arc.lock() {
+        let _ = guard.sync();
+    }
     println!("[INFO] Sprobe agent 已安全停止。");
     ExitCode::from(EXIT_SUCCESS as u8)
-}
-
-fn get_or_create_agent_id(dir: &std::path::Path) -> Uuid {
-    let id_file = dir.join("agent_id");
-    if let Ok(content) = std::fs::read_to_string(&id_file)
-        && let Ok(id) = Uuid::parse_str(content.trim())
-    {
-        return id;
-    }
-    let new_id = Uuid::new_v4();
-    let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(&id_file, new_id.to_string());
-    new_id
 }

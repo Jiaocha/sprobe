@@ -19,12 +19,15 @@ pub struct HttpServerState {
 
 pub struct HttpServerHandle {
     shutdown: Arc<AtomicBool>,
+    wake_addr: SocketAddr,
     thread_handle: Option<std::thread::JoinHandle<()>>,
 }
 
 impl HttpServerHandle {
     pub fn stop(mut self) {
         self.shutdown.store(true, Ordering::SeqCst);
+        // 发起一次回环短连接以立刻唤醒阻塞中的 listener.accept()，彻底消除 50ms 忙轮询
+        let _ = TcpStream::connect_timeout(&self.wake_addr, Duration::from_millis(200));
         if let Some(handle) = self.thread_handle.take() {
             let _ = handle.join();
         }
@@ -37,7 +40,18 @@ pub fn start_http_server(
     state: HttpServerState,
 ) -> std::io::Result<HttpServerHandle> {
     let listener = TcpListener::bind(&config.listen)?;
-    listener.set_nonblocking(true)?;
+    let local_addr = listener.local_addr()?;
+    let wake_addr = match local_addr {
+        SocketAddr::V4(v4) if v4.ip().is_unspecified() => SocketAddr::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            v4.port(),
+        ),
+        SocketAddr::V6(v6) if v6.ip().is_unspecified() => SocketAddr::new(
+            std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+            v6.port(),
+        ),
+        other => other,
+    };
 
     let shutdown = Arc::new(AtomicBool::new(false));
     let shutdown_clone = Arc::clone(&shutdown);
@@ -48,12 +62,16 @@ pub fn start_http_server(
         while !shutdown_clone.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((stream, peer_addr)) => {
+                    if shutdown_clone.load(Ordering::SeqCst) {
+                        drop(stream);
+                        break;
+                    }
                     handle_connection(stream, peer_addr, &path, allow_remote, &namespace, &state);
                 }
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
                 Err(_) => {
+                    if shutdown_clone.load(Ordering::SeqCst) {
+                        break;
+                    }
                     std::thread::sleep(Duration::from_millis(50));
                 }
             }
@@ -62,6 +80,7 @@ pub fn start_http_server(
 
     Ok(HttpServerHandle {
         shutdown,
+        wake_addr,
         thread_handle: Some(thread_handle),
     })
 }

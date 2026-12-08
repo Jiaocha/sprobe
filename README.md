@@ -5,12 +5,14 @@
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-MIT%2FApache--2.0-blue.svg)](LICENSE)
 [![Vue](https://img.shields.io/badge/Vue-3.5%2B-emerald.svg)](https://vuejs.org/)
-[![Bundle Size](https://img.shields.io/badge/Console%20Gzip-~61%20KiB-brightgreen.svg)](console/)
+[![Bundle Size](https://img.shields.io/badge/Console%20Gzip-%E2%89%A461%20KiB-brightgreen.svg)](console/)
 [![Online Demo](https://img.shields.io/badge/Console-sprobe--console.pages.dev-blueviolet.svg)](https://sprobe-console.pages.dev)
 
-Sprobe 是一款极轻量、高性能、跨平台的现代服务器状态监控探针：以**单个静态二进制**运行（内存占用 < 15 MiB，CPU < 0.5%），精确采集 CPU、内存、磁盘容量与 I/O、网络吞吐、系统负载、进程 Top-N、开机时长、多线骨干网络延迟及本地健康状态。支持通过 HTTPS 批量推送 JSON 快照（集成 WAL 断网离线缓存与回放），并可在本地暴露 Prometheus `/metrics` 抓取接口。
+Sprobe 是一款极轻量、高性能、跨平台的现代服务器状态监控探针：以**单个静态二进制**运行（稳态内存占用 < 15 MiB），精确采集 CPU、内存、磁盘容量与 I/O、网络吞吐、系统负载、进程 Top-N、开机时长、可选 TCP RTT 延迟探测及本地健康状态。支持通过 HTTPS 批量推送 JSON 快照（集成 WAL 断网离线缓存与幂等有序回放、指数退避与熔断），并可在本地暴露 Prometheus `/metrics` 抓取接口。
 
-Sprobe 配套超轻量现代化前端 Console（打包体积仅 **~61 KiB gzip**，可零成本托管于 Cloudflare Pages 边缘网络），深度融合了**哪吒监控（Nezha）**的优秀交互特性与现代设计美学，提供经典服务器卡片网格与专业运维表格双视图、地区与国旗徽标识别、VPS 月结出账流量配额防超额告警、全球骨干网延迟矩阵以及实时网络瞬时带宽双折线面积图。
+Sprobe 配套超轻量现代化前端 Console（首屏核心资源打包体积严格控制在 **≤ 61 KiB gzip**，可零成本托管于 Cloudflare Pages 边缘网络），深度融合了**哪吒监控（Nezha）**的交互特性，提供卡片网格与运维表格双视图、地区与国旗徽标识别、VPS 月结出账流量配额防超额告警、数据驱动的 TCP RTT 延迟矩阵以及实时双折线 SVG 图。
+
+> **边缘无库边界声明**：默认 `_worker.js` 零 KV/D1 写入架构仅依托 Cache API（max-age 300s）与边缘热内存保存近期快照；长期持久历史请搭配 [ops/prometheus](ops/prometheus/) 自建 Prometheus + Grafana，或参考归档的 [console/legacy-functions](console/legacy-functions/) 启用付费 D1 扩展。
 
 - 🌐 **在线演示体验**: [https://sprobe-console.pages.dev](https://sprobe-console.pages.dev) *(访客只读模式，管理口令：`sprobe2026`)*
 - 🚀 **极速一键接入 (Linux)**:
@@ -133,10 +135,14 @@ npm run dev
 │   ├── output/                        # Push 批量推送客户端与 Prometheus 格式化导出
 │   ├── snapshot/                      # 核心数据模型与 JSON 快照结构
 │   └── wal/                           # 离线 Write-Ahead Log 持久化与恢复引擎
-├── console/                           # Console 现代控制台前端 (Vue 3 + Tailwind CSS)
-│   ├── src/pages/Overview.vue         # 集群总览页 (卡片网格 / 表格双视图、国旗徽标、流量进度条)
-│   ├── src/pages/NodeDetail.vue       # 节点详情页 (月度配额专卡、网络双折线 SVG 图、网卡细分)
-│   └── src/mock/nodes.ts              # 纯前端全场景 Mock 数据源
+├── console/                           # Console 现代控制台前端 (Vue 3 + Pinia + Tailwind CSS)
+│   ├── public/_worker.js              # 唯一生效边缘端服务 (Zero-KV-Write Guard + 契约信封)
+│   ├── src/stores/                    # auth / nodes / settings Pinia 状态层
+│   ├── src/composables/               # usePolling (10s 后台暂停) / useNodeHistory (null 缺口)
+│   ├── src/components/                # DemoBanner / LineChart / QuotaProgress / LatencyMatrix
+│   ├── src/pages/                     # Overview / NodeDetail / Settings / Login (按需懒加载)
+│   ├── src/mock/nodes.ts              # 动态按需导入的隔离演示数据源 (禁止静默回退)
+│   └── legacy-functions/              # D1 持久化扩展归档参考实现 (默认不部署)
 ├── contract/                          # 机读快照与 API 契约 (JSON Schema v1.0)
 ├── docs/                              # 实施文档与用户指南
 │   ├── USER_GUIDE.md                  # 📖 详尽的用户使用与运维部署手册

@@ -118,8 +118,16 @@ fi
 rm -rf "${TEMP_DIR}"
 chmod 755 "$BIN_PATH"
 
-# 写入配置文件
+# 写入认证令牌与配置文件
 echo -e "${BLUE}[4/5] 写入配置文件: /etc/sprobe/sprobe.toml...${NC}"
+TOKEN_FILE_VAL=""
+if [ -n "${TOKEN}" ]; then
+  printf '%s' "${TOKEN}" > /etc/sprobe/token
+  chown root:sprobe /etc/sprobe/token 2>/dev/null || true
+  chmod 640 /etc/sprobe/token
+  TOKEN_FILE_VAL="/etc/sprobe/token"
+fi
+
 cat <<EOF > /etc/sprobe/sprobe.toml
 schema_version = "1.0"
 
@@ -129,71 +137,48 @@ labels = { group = "Default", provider = "Auto-Install" }
 
 [collect]
 fast_interval_seconds = ${INTERVAL}
-slow_interval_seconds = 30
-timeout_ms = 3000
+medium_interval_seconds = 30
+slow_interval_seconds = 300
 
-[collect.processes]
+[processes]
 enabled = true
-max_count = 100
-top_n = 10
-sort_by = "cpu"
+top_n = 20
 
-[collect.network]
+[network]
+enabled = true
 ignore_virtual = true
+exclude_interfaces = ["docker*", "veth*", "br-*", "cni*", "tailscale*"]
 
-[collect.storage]
-mount_allowlist = ["/", "/home", "/var"]
-
-[pipeline]
-flush_interval_ms = 1000
-batch_size = 50
-worker_threads = 2
-
-[pipeline.circuit_breaker]
-consecutive_failures = 5
-cooldown_seconds = 30
-half_open_max_trials = 3
-
-[wal]
-enabled = true
+[storage.wal]
 dir = "/var/lib/sprobe/wal"
-max_bytes = 104857600
+max_bytes = 100663296
+max_age_seconds = 3600
 fsync = "batch"
 
 [output.push]
 enabled = true
 endpoint = "${ENDPOINT}"
-format = "json"
-timeout_ms = 5000
-compression = "none"
-auth_header = "Authorization"
-auth_token = "${TOKEN}"
+token_file = "${TOKEN_FILE_VAL}"
+interval_seconds = 30
+heartbeat_interval_seconds = 30
+batch_max_snapshots = 6
+batch_max_bytes = 1048576
+gzip = true
+
+[output.prometheus]
+enabled = true
+listen = "127.0.0.1:9101"
+path = "/metrics"
+allow_remote = false
 EOF
 
-chmod 644 /etc/sprobe/sprobe.toml
+chown root:sprobe /etc/sprobe/sprobe.toml 2>/dev/null || true
+chmod 640 /etc/sprobe/sprobe.toml
 
-# 配置 systemd 服务
+# 配置加固 systemd 服务
 if command -v systemctl >/dev/null 2>&1; then
-  echo -e "${BLUE}[5/5] 配置并启动 systemd 系统守护进程...${NC}"
-  cat <<'EOF' > /etc/systemd/system/sprobe.service
-[Unit]
-Description=Sprobe Agent - Server Monitoring Daemon
-After=network.target
-
-[Service]
-Type=simple
-User=sprobe
-Group=sprobe
-ExecStart=/usr/local/bin/sprobe --config /etc/sprobe/sprobe.toml
-Restart=always
-RestartSec=5s
-LimitNOFILE=65535
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=multi-user.target
-EOF
+  echo -e "${BLUE}[5/5] 配置并启动安全加固版 systemd 系统守护进程...${NC}"
+  "$BIN_PATH" -c /etc/sprobe/sprobe.toml --generate-systemd > /etc/systemd/system/sprobe.service
 
   systemctl daemon-reload
   systemctl unmask sprobe 2>/dev/null || true

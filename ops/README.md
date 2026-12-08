@@ -1,6 +1,6 @@
 # 部署与运维资料
 
-本目录预留给 Agent 和 Console 的部署资产，当前只有占位目录。
+本目录包含 Agent 和 Console 的生产部署参考资产，与 `docs/USER_GUIDE.md` 及 `src/config/mod.rs` 默认口径一致。
 
 | 目录 | 用途 | 对应文档 |
 | --- | --- | --- |

@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { ref, watch, nextTick } from 'vue'
-import {
-  isAuthModalOpen,
-  authModalMessage,
-  verifyAndLogin,
-  DEFAULT_ADMIN_PASSWORD,
-} from '../utils/auth'
+import { storeToRefs } from 'pinia'
+import { useAuthStore, DEFAULT_ADMIN_PASSWORD } from '../stores/auth'
 import { Lock, Eye, EyeOff, ShieldAlert, CheckCircle2, X } from 'lucide-vue-next'
+
+const auth = useAuthStore()
+const { isAuthModalOpen, authModalMessage } = storeToRefs(auth)
 
 const passwordInput = ref('')
 const showPassword = ref(false)
@@ -26,7 +25,7 @@ watch(isAuthModalOpen, (open) => {
 })
 
 function closeModal() {
-  isAuthModalOpen.value = false
+  auth.closeModal()
 }
 
 function fillDemoPassword() {
@@ -47,12 +46,12 @@ async function handleUnlock() {
   errorMessage.value = ''
 
   try {
-    const success = await verifyAndLogin(passwordInput.value)
+    const success = await auth.login(passwordInput.value)
     if (!success) {
       errorMessage.value = '密码错误，请重新输入（默认口令: sprobe2026）'
     }
-  } catch (err: any) {
-    errorMessage.value = err.message || '验证失败'
+  } catch (err: unknown) {
+    errorMessage.value = err instanceof Error ? err.message : '验证失败'
   } finally {
     isSubmitting.value = false
   }

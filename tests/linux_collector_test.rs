@@ -199,3 +199,42 @@ fn test_linux_process_parse_and_aggregate() {
     assert_eq!(section.watch[1].name, "nginx");
     assert!(!section.watch[1].present);
 }
+
+#[test]
+fn test_linux_loadavg_and_diskstats_parse() {
+    use sprobe::collectors::linux::disk::LinuxDiskCollector;
+    use sprobe::collectors::load::{parse_proc_loadavg, parse_proc_stat_procs};
+    use sprobe::config::DisksConfig;
+
+    let (m1, m5, m15, running) = parse_proc_loadavg("1.25 0.80 0.45 2/180 4321\n").unwrap();
+    assert!((m1 - 1.25).abs() < 1e-6);
+    assert!((m5 - 0.80).abs() < 1e-6);
+    assert!((m15 - 0.45).abs() < 1e-6);
+    assert_eq!(running, 2);
+
+    let (procs_run, procs_blk) =
+        parse_proc_stat_procs("cpu 10 0 5 100\nprocs_running 3\nprocs_blocked 1\n");
+    assert_eq!(procs_run, 3);
+    assert_eq!(procs_blk, 1);
+
+    let mock_diskstats = r#"   8       0 sda 100 0 2000 500 50 0 1000 250 1 400 750
+   8       1 sda1 80 0 1600 400 40 0 800 200 0 300 600
+ 259       0 nvme0n1 200 0 4000 100 10 0 500 50 0 100 150
+ 259       1 nvme0n1p1 150 0 3000 80 5 0 200 20 0 70 100
+   7       0 loop0 10 0 100 10 0 0 0 0 0 5 5
+"#;
+
+    let mut collector = LinuxDiskCollector::new();
+    let cfg = DisksConfig {
+        enabled: true,
+        include_partitions: false,
+        include_virtual: false,
+    };
+    let sec = collector.collect_from_content(mock_diskstats, &cfg, false);
+    assert_eq!(sec.items.len(), 2);
+    assert_eq!(sec.items[0].device, "nvme0n1");
+    assert_eq!(sec.items[0].disk_class, "physical");
+    assert_eq!(sec.items[0].read_bytes_total, 4000 * 512);
+    assert_eq!(sec.items[1].device, "sda");
+    assert_eq!(sec.items[1].in_flight_operations, 1);
+}

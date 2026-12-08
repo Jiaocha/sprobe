@@ -331,6 +331,61 @@ pub struct NetworkConfig {
     pub ignore_virtual: bool,
     #[serde(default)]
     pub cycle: NetworkCycleConfig,
+    #[serde(default)]
+    pub latency: NetworkLatencyConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LatencyTargetConfig {
+    pub name: String,
+    pub address: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkLatencyConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_slow_interval")]
+    pub interval_seconds: u64,
+    #[serde(default = "default_latency_timeout_ms")]
+    pub timeout_ms: u64,
+    #[serde(default = "default_latency_samples")]
+    pub samples_per_target: usize,
+    #[serde(default = "default_latency_targets")]
+    pub targets: Vec<LatencyTargetConfig>,
+}
+
+fn default_latency_timeout_ms() -> u64 {
+    2000
+}
+
+fn default_latency_samples() -> usize {
+    3
+}
+
+fn default_latency_targets() -> Vec<LatencyTargetConfig> {
+    vec![
+        LatencyTargetConfig {
+            name: "Cloudflare Anycast".to_string(),
+            address: "1.1.1.1:443".to_string(),
+        },
+        LatencyTargetConfig {
+            name: "Google DNS".to_string(),
+            address: "8.8.8.8:443".to_string(),
+        },
+    ]
+}
+
+impl Default for NetworkLatencyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_seconds: default_slow_interval(),
+            timeout_ms: default_latency_timeout_ms(),
+            samples_per_target: default_latency_samples(),
+            targets: default_latency_targets(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -375,6 +430,7 @@ impl Default for NetworkConfig {
             exclude_interfaces: default_exclude_interfaces(),
             ignore_virtual: true,
             cycle: NetworkCycleConfig::default(),
+            latency: NetworkLatencyConfig::default(),
         }
     }
 }

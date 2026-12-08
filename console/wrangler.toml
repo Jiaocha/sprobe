@@ -1,0 +1,12 @@
+name = "sprobe-console"
+compatibility_date = "2024-09-23"
+pages_build_output_dir = "dist"
+
+# Sprobe Console 默认采用零 KV 写入边缘架构 (console/public/_worker.js)
+# 仅使用免费的 Cloudflare Cache API (caches.default) 与边缘热内存，零 KV/D1 配额消耗。
+#
+# 若未来需要付费 D1 持久历史扩展，可参考 console/legacy-functions/ 并取消下方注释：
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "sprobe-db"
+# database_id = "<your-d1-database-id>"

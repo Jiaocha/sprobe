@@ -1,6 +1,20 @@
 use crate::snapshot::*;
 use chrono::Utc;
 
+fn fallback_meta(section: &str) -> SectionMeta {
+    SectionMeta {
+        status: SectionStatus::Unsupported,
+        quality: Quality::Estimated,
+        sampled_at: Utc::now(),
+        age_seconds: 0.0,
+        errors: vec![serde_json::json!({
+            "code": "E_UNSUPPORTED_PLATFORM",
+            "section": section,
+            "message": format!("当前平台不支持原生 {section} 采集，已降级为估计占位")
+        })],
+    }
+}
+
 pub struct FallbackCpuCollector;
 
 impl FallbackCpuCollector {
@@ -9,13 +23,7 @@ impl FallbackCpuCollector {
     }
 
     pub fn collect(&mut self) -> Result<CpuSection, String> {
-        let meta = SectionMeta {
-            status: SectionStatus::Ok,
-            quality: Quality::Estimated,
-            sampled_at: Utc::now(),
-            age_seconds: 0.0,
-            errors: Vec::new(),
-        };
+        let meta = fallback_meta("cpu");
 
         Ok(CpuSection {
             meta,
@@ -48,13 +56,7 @@ impl FallbackMemoryCollector {
     }
 
     pub fn collect(&self) -> Result<MemorySection, String> {
-        let meta = SectionMeta {
-            status: SectionStatus::Ok,
-            quality: Quality::Estimated,
-            sampled_at: Utc::now(),
-            age_seconds: 0.0,
-            errors: Vec::new(),
-        };
+        let meta = fallback_meta("memory");
 
         Ok(MemorySection {
             meta,
@@ -84,13 +86,7 @@ impl FallbackFilesystemCollector {
     }
 
     pub fn collect(&self) -> Result<FilesystemsSection, String> {
-        let meta = SectionMeta {
-            status: SectionStatus::Ok,
-            quality: Quality::Estimated,
-            sampled_at: Utc::now(),
-            age_seconds: 0.0,
-            errors: Vec::new(),
-        };
+        let meta = fallback_meta("filesystems");
 
         Ok(FilesystemsSection {
             meta,
@@ -108,13 +104,7 @@ impl FallbackProcessCollector {
     }
 
     pub fn collect(&self, _top_n: usize, _watch: &[String]) -> Result<ProcessesSection, String> {
-        let meta = SectionMeta {
-            status: SectionStatus::Ok,
-            quality: Quality::Estimated,
-            sampled_at: Utc::now(),
-            age_seconds: 0.0,
-            errors: Vec::new(),
-        };
+        let meta = fallback_meta("processes");
 
         Ok(ProcessesSection {
             meta,

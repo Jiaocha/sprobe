@@ -140,7 +140,7 @@ B-03 快照契约稳定
 |---|---|---|---|---|---|
 | `HD-01` | 1.0 范围与版本矩阵：后端只做 Agent，不做服务端存储/UI；Console 独立 | W0 | `A-01`、`G-01` | 采用当前 v1.3/v1.2 边界 | 范围反复，前后端接口无法冻结 |
 | `HD-02` | Console 形态：A 纯静态/既有 API，或 B Pages Functions + D1 | W1 D1 | `G-09`、`G-10`、`G-14` | 真实数据用 B；纯演示用 A | Functions/D1 工作无法排期 |
-| `HD-03` | 前端框架：React 18+ 或 Vue 3 | W1 D1 | `G-01`–`G-15` | 二选一后写入 README，不再改 | 所有前端任务阻塞 |
+| `HD-03` | 前端框架：React 18+ 或 Vue 3 → **已确认 Vue 3**（`console/package.json` vue ^3.5.12 + vue-router ^4.4.5 + pinia ^2.2.4，2026-12-04 核对） | W1 D1 | `G-01`–`G-15` | 已选定 Vue 3，写入 README 后不再改 | 所有前端任务阻塞 |
 | `HD-04` | Agent 认证与服务端地址：Bearer Token 或 mTLS；TLS CA 归属 | W2 D1 | `D-01`、`H-02` | 先 Bearer + TLS，mTLS 作为增强 | 推送链路无法联调 |
 | `HD-05` | 公开范围：`/overview` 公开、详情默认认证；`PUBLIC_DETAIL` 默认值 | W1 D2 | `G-10`、`G-11`、`SEC` | 详情默认关闭公开；公开字段白名单 | 主机名/进程/PID 可能泄露 |
 | `HD-06` | Tier1 平台承诺：Windows 是否必须、macOS 是否只冒烟、FreeBSD 是否不发布 | W1 D2 | `E-01`–`E-04`、`H-04` | Windows 必须；macOS 冒烟；FreeBSD 不发布 | 测试矩阵与发布承诺不一致 |

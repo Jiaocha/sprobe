@@ -82,11 +82,11 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/api/readonly/overview') {
     const now = Date.now()
-    const items = []
+    const nodes = []
 
     for (const [agent_id, snap] of latestSnapshots.entries()) {
       const lastSeenMs = new Date(snap.collected_at).getTime()
-      const isOnline = now - lastSeenMs < 90_000
+      const online = now - lastSeenMs <= 90_000
 
       const cpuRatio = snap.cpu?.total?.usage_ratio ?? null
       const memRatio = snap.memory?.usage_ratio ?? null
@@ -94,26 +94,51 @@ const server = http.createServer(async (req, res) => {
       const rootFs = snap.filesystems?.items?.find((fs) => fs.mountpoint === '/' || fs.mountpoint === 'C:\\')
       const diskRatio = rootFs ? rootFs.usage_ratio : snap.filesystems?.items?.[0]?.usage_ratio ?? null
 
-      items.push({
+      nodes.push({
         agent_id,
-        hostname: snap.agent?.hostname || snap.host?.hostname || 'unknown-host',
-        display_name: snap.agent?.hostname || snap.host?.hostname || 'unknown-host',
+        display_name: snap.agent?.labels?.display_name || `node-${agent_id.replace(/-/g, '').slice(0, 8)}`,
         os: snap.agent?.os || 'linux',
         arch: snap.agent?.arch || 'x86_64',
         labels: snap.agent?.labels || {},
-        health_status: snap.health?.status || 'ok',
-        is_online: isOnline,
-        last_seen: snap.collected_at,
-        cpu_usage_ratio: isOnline ? cpuRatio : null,
-        memory_usage_ratio: isOnline ? memRatio : null,
-        disk_usage_ratio: isOnline ? diskRatio : null,
-        load_1m: isOnline ? load1m : null,
-        network_rx_bytes_per_sec: isOnline ? 1024 * 150 : null,
-        network_tx_bytes_per_sec: isOnline ? 1024 * 80 : null,
+        health: {
+          status: snap.health?.status || 'ok',
+          since: snap.health?.since || null,
+        },
+        kpis: {
+          cpu_usage_ratio: online ? cpuRatio : null,
+          memory_usage_ratio: online ? memRatio : null,
+          load_average_1m: online ? load1m : null,
+          uptime_seconds: online ? snap.uptime?.host_seconds ?? null : null,
+        },
+        collected_at: snap.collected_at,
+        online,
+        console: {
+          hostname: snap.agent?.hostname || snap.host?.hostname || 'unknown-host',
+          last_seen: snap.collected_at,
+          disk_usage_ratio: online ? diskRatio : null,
+        },
       })
     }
 
-    return sendJson(res, 200, items)
+    return sendJson(res, 200, {
+      schema_version: '1.0',
+      generated_at: new Date().toISOString(),
+      view: 'public',
+      summary: {
+        total: nodes.length,
+        online: nodes.filter((n) => n.online).length,
+        offline: nodes.filter((n) => !n.online).length,
+        health: {
+          ok: nodes.filter((n) => n.health.status === 'ok').length,
+          degraded: nodes.filter((n) => n.health.status === 'degraded').length,
+          critical: nodes.filter((n) => n.health.status === 'critical').length,
+          unknown: nodes.filter((n) => n.health.status === 'unknown').length,
+        },
+        alerts: { cpu_high: 0, memory_high: 0, disk_high: 0 },
+      },
+      nodes,
+      next_cursor: null,
+    })
   }
 
   if (req.method === 'GET' && url.pathname.startsWith('/api/readonly/nodes/')) {

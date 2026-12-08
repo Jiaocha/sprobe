@@ -60,11 +60,15 @@ setTimeout(async () => {
       throw new Error('幂等测试失败')
     }
 
-    // 3. 测试只读总览接口
+    // 3. 测试只读总览接口 (Contract v1.0 信封)
     const overviewRes = await fetch('http://127.0.0.1:9988/api/readonly/overview')
     const overviewData = await overviewRes.json()
     console.log('只读总览接口返回:', overviewData)
-    if (!Array.isArray(overviewData) || overviewData.length !== 1) {
+    if (
+      overviewData.schema_version !== '1.0' ||
+      !Array.isArray(overviewData.nodes) ||
+      overviewData.nodes.length !== 1
+    ) {
       throw new Error('只读总览未返回正确的节点数据')
     }
 

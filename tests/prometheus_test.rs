@@ -187,6 +187,7 @@ fn make_mock_snapshot() -> Snapshot {
             cycle_outbound_bytes: Some(1073741824),
             cycle_limit_bytes: Some(1099511627776),
             cycle_outbound_ratio: Some(0.000976),
+            latency: None,
         },
         load: LoadSection {
             meta: meta.clone(),

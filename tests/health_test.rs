@@ -195,3 +195,64 @@ fn test_health_state_transitions() {
     assert_eq!(r3.status_code, 0);
     assert!(r3.recovered_at.is_some());
 }
+
+#[test]
+fn test_traffic_quota_90_percent_and_custom_warning_ratio() {
+    let mut engine = HealthEngine::new(HealthConfig::default()).with_traffic_warning_ratio(0.75);
+    let net_78 = sprobe::snapshot::NetworkSection {
+        meta: mock_meta(),
+        truncated: false,
+        interfaces: Vec::new(),
+        cycle_outbound_bytes: Some(780),
+        cycle_limit_bytes: Some(1000),
+        cycle_outbound_ratio: Some(0.78),
+        latency: None,
+    };
+    let h78 = engine.evaluate_with_network(
+        &mock_cpu(0.1),
+        &mock_memory(0.2),
+        &mock_filesystems(0.2),
+        &mock_processes(),
+        Some(&net_78),
+        0,
+        false,
+    );
+    assert_eq!(h78.status, HealthStatus::Degraded);
+    assert_eq!(h78.checks[0].threshold, Some(0.75));
+
+    let net_92 = sprobe::snapshot::NetworkSection {
+        meta: mock_meta(),
+        truncated: false,
+        interfaces: Vec::new(),
+        cycle_outbound_bytes: Some(920),
+        cycle_limit_bytes: Some(1000),
+        cycle_outbound_ratio: Some(0.92),
+        latency: None,
+    };
+    let h92 = engine.evaluate_with_network(
+        &mock_cpu(0.1),
+        &mock_memory(0.2),
+        &mock_filesystems(0.2),
+        &mock_processes(),
+        Some(&net_92),
+        0,
+        false,
+    );
+    assert_eq!(h92.status, HealthStatus::Degraded);
+    assert_eq!(h92.checks[0].threshold, Some(0.90));
+    assert!(h92.checks[0].message.contains("90%"));
+
+    // Unsupported 核心采集器不得伪报 ok
+    let mut unsupported_cpu = mock_cpu(0.05);
+    unsupported_cpu.meta.status = SectionStatus::Unsupported;
+    let h_unsup = engine.evaluate(
+        &unsupported_cpu,
+        &mock_memory(0.2),
+        &mock_filesystems(0.2),
+        &mock_processes(),
+        0,
+        false,
+    );
+    assert_eq!(h_unsup.status, HealthStatus::Degraded);
+    assert!(h_unsup.checks.iter().any(|c| c.id == "collector_degraded"));
+}

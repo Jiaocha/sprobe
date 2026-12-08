@@ -1,14 +1,47 @@
 use crate::config::CollectConfig;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tracing::{info, warn};
+
+/// 线程安全条件变量通知信号：用于零忙轮询休眠与优雅退出瞬时唤醒
+#[derive(Clone, Default)]
+pub struct StopSignal {
+    inner: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl StopSignal {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        *self.inner.0.lock().unwrap()
+    }
+
+    pub fn trigger(&self) {
+        let mut stopped = self.inner.0.lock().unwrap();
+        *stopped = true;
+        self.inner.1.notify_all();
+    }
+
+    /// 休眠至多 `dur`，若触发停机则立刻唤醒返回 `true`
+    pub fn wait_or_stop(&self, dur: Duration) -> bool {
+        let guard = self.inner.0.lock().unwrap();
+        if *guard {
+            return true;
+        }
+        let (after, _) = self.inner.1.wait_timeout(guard, dur).unwrap();
+        *after
+    }
+}
 
 pub struct Scheduler {
     config: CollectConfig,
     is_running: Arc<AtomicBool>,
     fast_in_progress: Arc<AtomicBool>,
     fast_skipped_total: Arc<AtomicU64>,
+    stop_signal: StopSignal,
 }
 
 impl Scheduler {
@@ -18,6 +51,7 @@ impl Scheduler {
             is_running: Arc::new(AtomicBool::new(false)),
             fast_in_progress: Arc::new(AtomicBool::new(false)),
             fast_skipped_total: Arc::new(AtomicU64::new(0)),
+            stop_signal: StopSignal::new(),
         }
     }
 
@@ -31,6 +65,15 @@ impl Scheduler {
 
     pub fn stop(&self) {
         self.is_running.store(false, Ordering::SeqCst);
+        self.stop_signal.trigger();
+    }
+
+    /// 仅阻塞等待一个间隔；若停止返回 true
+    pub fn wait_interval(&self, dur: Duration) -> bool {
+        if !self.is_running.load(Ordering::SeqCst) {
+            return true;
+        }
+        self.stop_signal.wait_or_stop(dur) || !self.is_running.load(Ordering::SeqCst)
     }
 
     /// 执行一轮调度节拍（带防重入保护）
@@ -73,7 +116,9 @@ impl Scheduler {
 
         while self.is_running.load(Ordering::SeqCst) {
             self.tick_fast(&mut on_tick);
-            std::thread::sleep(interval);
+            if self.wait_interval(interval) {
+                break;
+            }
         }
 
         info!("调度器已优雅退出");

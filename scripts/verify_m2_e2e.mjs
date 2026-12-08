@@ -29,6 +29,8 @@ enabled = true
 endpoint = "http://127.0.0.1:${PORT}/api/v1/ingest"
 heartbeat_endpoint = "http://127.0.0.1:${PORT}/api/v1/heartbeat"
 token_file = ""
+interval_seconds = 1
+batch_max_snapshots = 2
 gzip = true
 allow_insecure = true
 tls_insecure_skip_verify = true
@@ -75,7 +77,8 @@ if (!overviewRes.ok) {
   throw new Error(`Overview API 请求失败: ${overviewRes.status}`);
 }
 
-const nodes = await overviewRes.json();
+const envelope = await overviewRes.json();
+const nodes = Array.isArray(envelope) ? envelope : envelope.nodes || [];
 console.log("[Overview API] 响应节点数:", nodes.length);
 console.log("[Overview API] 节点详情:", JSON.stringify(nodes[0], null, 2));
 
@@ -84,15 +87,16 @@ if (nodes.length === 0) {
 }
 
 const node = nodes[0];
-if (!node.is_online) {
-  throw new Error(`节点状态异常: is_online 应为 true，实际为 ${node.is_online}`);
+if (!node.online) {
+  throw new Error(`节点状态异常: online 应为 true，实际为 ${node.online}`);
 }
-// 本机真实 C 盘使用率通常 > 90%，健康引擎精准识别为 degraded
-if (node.health_status !== "ok" && node.health_status !== "degraded") {
-  throw new Error(`健康状态异常: 应为 ok 或 degraded，实际为 ${node.health_status}`);
+const hStatus = node.health?.status;
+if (hStatus !== "ok" && hStatus !== "degraded") {
+  throw new Error(`健康状态异常: 应为 ok 或 degraded，实际为 ${hStatus}`);
 }
-console.log(`[Health Engine] 探针节点健康诊断: ${node.health_status} (真实磁盘使用率: ${(node.disk_usage_ratio * 100).toFixed(1)}%)`);
-if (typeof node.cpu_usage_ratio !== "number" || typeof node.memory_usage_ratio !== "number") {
+const diskRatio = node.console?.disk_usage_ratio ?? 0;
+console.log(`[Health Engine] 探针节点健康诊断: ${hStatus} (真实磁盘使用率: ${(diskRatio * 100).toFixed(1)}%)`);
+if (typeof node.kpis?.cpu_usage_ratio !== "number" || typeof node.kpis?.memory_usage_ratio !== "number") {
   throw new Error("CPU 或内存使用率非有效数值！");
 }
 

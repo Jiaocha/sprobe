@@ -30,6 +30,8 @@ enabled = true
 endpoint = "http://127.0.0.1:${PORT}/api/v1/ingest"
 heartbeat_endpoint = "http://127.0.0.1:${PORT}/api/v1/heartbeat"
 token_file = ""
+interval_seconds = 1
+batch_max_snapshots = 2
 heartbeat_interval_seconds = 2
 gzip = true
 allow_insecure = true
@@ -119,7 +121,8 @@ if (!metricsText.includes("sprobe_memory_available_bytes")) {
 console.log("==> [4/5] 校验 Console 前端只读 API (Overview & Detail)...");
 
 const overviewRes = await fetch(`http://127.0.0.1:${PORT}/api/readonly/overview`);
-const nodes = await overviewRes.json();
+const envelope = await overviewRes.json();
+const nodes = Array.isArray(envelope) ? envelope : envelope.nodes || [];
 if (nodes.length === 0) throw new Error("Overview 接口未返回节点！");
 const targetAgentId = nodes[0].agent_id;
 console.log(`[Console API] Overview 获取到节点 ID: ${targetAgentId}`);

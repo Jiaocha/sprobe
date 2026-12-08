@@ -17,11 +17,20 @@ pub enum PushError {
     Serialization(#[from] serde_json::Error),
     #[error("Gzip 压缩失败: {0}")]
     Compression(#[from] std::io::Error),
+    #[error("批次大小超出 4 MiB 硬上限 ({0} 字节)")]
+    BatchTooLarge(usize),
     #[error("服务端拒绝 ({status}): {body}")]
     ServerError {
         status: reqwest::StatusCode,
         body: String,
+        retry_after_seconds: Option<u64>,
     },
+}
+
+pub const HARD_MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
+
+pub trait PushTransport: Send + Sync {
+    fn send_batch(&self, batch: &IngestBatch) -> Result<IngestSuccessResponse, PushError>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,9 +114,17 @@ impl PushClient {
 
     pub fn send_batch(&self, batch: &IngestBatch) -> Result<IngestSuccessResponse, PushError> {
         let json_bytes = serde_json::to_vec(batch)?;
+        if json_bytes.len() > HARD_MAX_BATCH_BYTES {
+            return Err(PushError::BatchTooLarge(json_bytes.len()));
+        }
 
         let mut req = self.client.post(&self.endpoint);
         req = req.header("Content-Type", "application/json");
+        // 请求级幂等键与溯源头（docs/backend/rust_v1_3.md:679、2089）
+        req = req.header("X-Sprobe-Schema-Version", batch.schema_version.as_str());
+        req = req.header("X-Sprobe-Batch-Id", batch.batch_id.to_string());
+        req = req.header("X-Sprobe-Agent-Id", batch.agent_id.to_string());
+        req = req.header("X-Sprobe-Instance-Id", batch.instance_id.to_string());
 
         if let Some(ref t) = self.token {
             req = req.header("Authorization", format!("Bearer {t}"));
@@ -129,10 +146,16 @@ impl PushClient {
             let resp_obj: IngestSuccessResponse = res.json()?;
             Ok(resp_obj)
         } else {
+            let retry_after_seconds = res
+                .headers()
+                .get("Retry-After")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok());
             let err_text = res.text().unwrap_or_default();
             Err(PushError::ServerError {
                 status,
                 body: err_text,
+                retry_after_seconds,
             })
         }
     }
@@ -177,11 +200,23 @@ impl PushClient {
             let resp_obj: HeartbeatResponse = res.json()?;
             Ok(resp_obj)
         } else {
+            let retry_after_seconds = res
+                .headers()
+                .get("Retry-After")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok());
             let err_text = res.text().unwrap_or_default();
             Err(PushError::ServerError {
                 status,
                 body: err_text,
+                retry_after_seconds,
             })
         }
+    }
+}
+
+impl PushTransport for PushClient {
+    fn send_batch(&self, batch: &IngestBatch) -> Result<IngestSuccessResponse, PushError> {
+        PushClient::send_batch(self, batch)
     }
 }

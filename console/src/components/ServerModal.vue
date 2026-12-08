@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { X, Copy, Check, Terminal, Settings, Server } from 'lucide-vue-next'
-import type { NodeFormData } from '../utils/storage'
-import { getStoredSettings } from '../utils/storage'
+import type { NodeFormData } from '../stores/nodes'
+import { useSettingsStore } from '../stores/settings'
+
+const settingsStore = useSettingsStore()
 
 const props = defineProps<{
   isOpen: boolean
@@ -74,15 +76,15 @@ watch(
 )
 
 const installCommands = computed(() => {
-  const settings = getStoredSettings()
-  const endpoint = settings.serverEndpoint
-  const token = settings.globalToken
+  const s = settingsStore.settings
+  const endpoint = s.serverEndpoint
+  const token = s.globalToken || '<YOUR_SPROBE_TOKEN>'
   const host = form.value.hostname || 'my-node'
 
   return {
     linux: `curl -fsSL https://sprobe-console.pages.dev/install.sh | bash -s -- --endpoint "${endpoint}" --token "${token}" --name "${host}"`,
-    windows: `iwr -useb https://sprobe-console.pages.dev/install.ps1 | iex; Start-Sprobe -Endpoint "${endpoint}" -Token "${token}" -Hostname "${host}"`,
-    docker: `docker run -d --name sprobe --restart always --net host --pid host -v /:/rootfs:ro -e SPROBE_ENDPOINT="${endpoint}" -e SPROBE_TOKEN="${token}" sprobe/agent:latest`,
+    windows: `sprobe.exe --install-service -c C:\\ProgramData\\Sprobe\\config.toml`,
+    docker: `docker run -d --name sprobe --restart always --net host --pid host -v /:/rootfs:ro -e SPROBE_TOKEN="${token}" sprobe:latest`,
   }
 })
 

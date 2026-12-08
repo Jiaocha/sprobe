@@ -139,6 +139,7 @@ fn test_health_traffic_quota_alert() {
         cycle_outbound_bytes: Some(880000000),
         cycle_limit_bytes: Some(1000000000),
         cycle_outbound_ratio: Some(0.88),
+        latency: None,
     };
 
     let health = engine.evaluate_with_network(
@@ -152,4 +153,96 @@ fn test_health_traffic_quota_alert() {
     );
     assert_eq!(health.status, HealthStatus::Degraded);
     assert!(health.checks.iter().any(|c| c.id == "traffic_quota"));
+}
+
+#[test]
+fn test_compute_outbound_tx_total_filters_virtual_and_slaves() {
+    use sprobe::collectors::network::compute_outbound_tx_total;
+
+    let now = Utc::now();
+    let meta = SectionMeta {
+        status: SectionStatus::Ok,
+        quality: Quality::Measured,
+        sampled_at: now,
+        age_seconds: 0.0,
+        errors: Vec::new(),
+    };
+    let make_iface =
+        |name: &str, class: &str, master: Option<&str>, tx: u64| NetworkInterfaceItem {
+            name: name.to_string(),
+            class: class.to_string(),
+            master: master.map(str::to_string),
+            r#virtual: class != "physical",
+            up: true,
+            mtu: 1500,
+            speed_bytes_per_second: None,
+            receive_bytes_total: 0,
+            transmit_bytes_total: tx,
+            receive_packets_total: 0,
+            transmit_packets_total: 0,
+            receive_errors_total: 0,
+            transmit_errors_total: 0,
+            receive_dropped_total: 0,
+            transmit_dropped_total: 0,
+            receive_bytes_per_second: None,
+            transmit_bytes_per_second: None,
+            receive_utilization_ratio: None,
+            transmit_utilization_ratio: None,
+        };
+
+    let section = NetworkSection {
+        meta,
+        truncated: false,
+        interfaces: vec![
+            make_iface("eth0", "physical", None, 1000),
+            make_iface("eth1", "physical", Some("bond0"), 500),
+            make_iface("docker0", "bridge", None, 9000),
+        ],
+        cycle_outbound_bytes: None,
+        cycle_limit_bytes: None,
+        cycle_outbound_ratio: None,
+        latency: None,
+    };
+
+    assert_eq!(compute_outbound_tx_total(&section, &[]), Some(1000));
+    assert_eq!(
+        compute_outbound_tx_total(&section, &["eth*".to_string()]),
+        Some(1500)
+    );
+}
+
+#[test]
+fn test_latency_probe_manager_loopback_tcp_rtt() {
+    use sprobe::collectors::network::LatencyProbeManager;
+    use sprobe::config::{LatencyTargetConfig, NetworkLatencyConfig};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let handle = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let _ = listener.accept();
+        }
+    });
+
+    let cfg = NetworkLatencyConfig {
+        enabled: true,
+        interval_seconds: 300,
+        timeout_ms: 1000,
+        samples_per_target: 2,
+        targets: vec![LatencyTargetConfig {
+            name: "Local Test".to_string(),
+            address: addr.clone(),
+        }],
+    };
+    let mut mgr = LatencyProbeManager::new();
+    let res = mgr.collect(&cfg).expect("启用 latency 时应返回结果");
+    assert_eq!(res.targets.len(), 1);
+    assert!(res.targets[0].rtt_ms.is_some());
+    assert!((res.targets[0].loss_ratio - 0.0).abs() < 1e-6);
+    handle.join().unwrap();
+
+    // 未启用时必须返回 None
+    let disabled = NetworkLatencyConfig::default();
+    assert!(mgr.collect(&disabled).is_none());
 }

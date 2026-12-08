@@ -1,47 +1,68 @@
 schema_version = "1.0"
 
 [agent]
-hostname = "server-node-01"
-labels = { group = "Production", provider = "Cloud VPS" }
+hostname = ""
+labels = { env = "production", region = "US-SiliconValley", group = "default" }
 
 [collect]
 fast_interval_seconds = 10
-slow_interval_seconds = 30
-timeout_ms = 3000
+medium_interval_seconds = 30
+slow_interval_seconds = 300
 
-[collect.processes]
+[processes]
 enabled = true
-max_count = 100
-top_n = 10
-sort_by = "cpu"
+top_n = 20
+include_exe = false
+watch = []
 
-[collect.network]
+[filesystems]
+enabled = true
+
+[disks]
+enabled = true
+include_partitions = false
+include_virtual = true
+
+[network]
+enabled = true
 ignore_virtual = true
+exclude_interfaces = ["docker*", "veth*", "br-*", "cni*", "tailscale*"]
 
-[collect.storage]
-mount_allowlist = ["/", "/home", "/var"]
-
-[pipeline]
-flush_interval_ms = 1000
-batch_size = 50
-worker_threads = 2
-
-[pipeline.circuit_breaker]
-consecutive_failures = 5
-cooldown_seconds = 30
-half_open_max_trials = 3
-
-[wal]
+[network.cycle]
 enabled = true
+cycle_start_day = 1
+monthly_outbound_limit_bytes = 1099511627776
+warning_ratio = 0.80
+
+[network.latency]
+enabled = false
+interval_seconds = 300
+timeout_ms = 2000
+samples_per_target = 3
+targets = [
+  { name = "Cloudflare Anycast", address = "1.1.1.1:443" },
+  { name = "Google DNS", address = "8.8.8.8:443" },
+]
+
+[storage.wal]
 dir = "/var/lib/sprobe/wal"
-max_bytes = 104857600
+max_bytes = 100663296   # 96 MiB (12 * 8 MiB segments)
+max_age_seconds = 3600
 fsync = "batch"
 
 [output.push]
 enabled = true
 endpoint = "https://sprobe-console.pages.dev/api/v1/ingest"
-format = "json"
-timeout_ms = 5000
-compression = "none"
-auth_header = "Authorization"
-auth_token = ""
+heartbeat_endpoint = "https://sprobe-console.pages.dev/api/v1/heartbeat"
+token_file = "/etc/sprobe/token"
+interval_seconds = 30
+heartbeat_interval_seconds = 30
+batch_max_snapshots = 6
+batch_max_bytes = 1048576
+gzip = true
+
+[output.prometheus]
+enabled = true
+listen = "127.0.0.1:9101"
+path = "/metrics"
+allow_remote = false
