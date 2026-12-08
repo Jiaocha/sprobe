@@ -105,11 +105,11 @@ function requestDeleteNode(node: NodeOverviewItem, e: Event) {
   }, '移除节点需要管理员权限。')
 }
 
-function handleSaveNode(data: NodeFormData) {
+async function handleSaveNode(data: NodeFormData) {
   if (modalMode.value === 'add') {
     store.createLocalDemoNode(data)
   } else if (data.agent_id) {
-    store.updateLocalNode(data.agent_id, data)
+    await store.updateNode(data.agent_id, data)
   }
 }
 
@@ -123,6 +123,20 @@ function confirmDeleteNode() {
 <template>
   <div class="space-y-6">
     <DemoBanner />
+
+    <div
+      v-if="store.errorState && !store.isDemoMode"
+      class="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200"
+    >
+      <span>操作提示：{{ store.errorState.message }}（{{ store.errorState.code }}）</span>
+      <button
+        type="button"
+        @click="store.errorState = null"
+        class="shrink-0 rounded px-2 py-0.5 text-[11px] font-medium hover:bg-rose-100 dark:hover:bg-rose-900/50 cursor-pointer"
+      >
+        关闭
+      </button>
+    </div>
 
     <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <div>

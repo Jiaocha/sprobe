@@ -438,8 +438,79 @@ test('TC-EDG-004: D1 persistence survives cross-POP queries and preserves snapsh
   // Overview reads directly from D1 node_state
   const ovRes = await worker.fetch(new Request('https://example.test/api/readonly/overview'), d1Env)
   assert.equal(ovRes.status, 200)
-  const ovBody = (await ovRes.json()) as { nodes: Array<{ agent_id: string }> }
+  const initialEtag = ovRes.headers.get('ETag')
+  const ovBody = (await ovRes.json()) as { nodes: Array<{ agent_id: string; display_name: string }> }
   assert.ok(ovBody.nodes.some((n) => n.agent_id === 'agent-d1-global-001'))
+
+  // PATCH /api/readonly/nodes/:id requires admin auth & persists overrides across subsequent agent ingest pushes
+  const patchUnauth = await worker.fetch(
+    new Request('https://example.test/api/readonly/nodes/agent-d1-global-001', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ display_name: 'Renamed-D1-Node' }),
+    }),
+    d1Env
+  )
+  assert.equal(patchUnauth.status, 401)
+
+  const patchAuth = await worker.fetch(
+    new Request('https://example.test/api/readonly/nodes/agent-d1-global-001', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${TEST_ENV.ADMIN_PASSWORD}`,
+      },
+      body: JSON.stringify({
+        display_name: 'Renamed-D1-Node',
+        region: 'JP-Tokyo',
+        group: 'Core-JP',
+        monthly_limit_gib: 2048,
+      }),
+    }),
+    d1Env
+  )
+  assert.equal(patchAuth.status, 200)
+
+  const ovAfterPatch = await worker.fetch(new Request('https://example.test/api/readonly/overview'), d1Env)
+  assert.equal(ovAfterPatch.status, 200)
+  assert.notEqual(ovAfterPatch.headers.get('ETag'), initialEtag)
+  const ovAfterJson = (await ovAfterPatch.json()) as {
+    nodes: Array<{ agent_id: string; display_name: string; labels: Record<string, string> }>
+  }
+  const patchedNode = ovAfterJson.nodes.find((n) => n.agent_id === 'agent-d1-global-001')
+  assert.equal(patchedNode?.display_name, 'Renamed-D1-Node')
+  assert.equal(patchedNode?.labels?.region, 'JP-Tokyo')
+
+  // Subsequent agent ingest with old label must NOT overwrite console display_name override
+  const snapNext = makeValidSnapshot(11)
+  ;(snapNext.agent as Record<string, unknown>).agent_id = 'agent-d1-global-001'
+  const ingestNext = await worker.fetch(
+    new Request('https://example.test/api/v1/ingest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        schema_version: '1.0',
+        batch_id: 'd1-batch-002',
+        agent_id: 'agent-d1-global-001',
+        instance_id: 'inst-d1',
+        snapshots: [snapNext],
+      }),
+    }),
+    d1Env
+  )
+  assert.equal(ingestNext.status, 200)
+
+  const detailAfterIngest = await worker.fetch(
+    new Request('https://example.test/api/readonly/nodes/agent-d1-global-001?view=public'),
+    d1Env
+  )
+  assert.equal(detailAfterIngest.status, 200)
+  const detailJson = (await detailAfterIngest.json()) as {
+    snapshot: { agent: { labels: Record<string, string> }; network: { cycle_limit_bytes: number } }
+  }
+  assert.equal(detailJson.snapshot.agent.labels.display_name, 'Renamed-D1-Node')
+  assert.equal(detailJson.snapshot.agent.labels.region, 'JP-Tokyo')
+  assert.equal(detailJson.snapshot.network.cycle_limit_bytes, 2048 * 1024 * 1024 * 1024)
 
   // DELETE /api/readonly/nodes/:id requires admin auth & removes node from D1
   const delUnauth = await worker.fetch(

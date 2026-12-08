@@ -152,6 +152,35 @@ export async function sendTestAlertApi(notifications: unknown, token: string): P
   }
 }
 
+export interface UpdateNodePayload {
+  hostname?: string
+  display_name?: string
+  os?: string
+  arch?: string
+  region?: string
+  group?: string
+  cycle_start_day?: number
+  monthly_limit_gib?: number
+}
+
+export async function updateNodeApi(
+  agentId: string,
+  payload: UpdateNodePayload,
+  token: string
+): Promise<void> {
+  const res = await fetch(`/api/readonly/nodes/${encodeURIComponent(agentId)}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    throw await parseErrorResponse(res)
+  }
+}
+
 export async function deleteNodeApi(agentId: string, token: string): Promise<void> {
   const res = await fetch(`/api/readonly/nodes/${encodeURIComponent(agentId)}`, {
     method: 'DELETE',

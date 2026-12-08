@@ -111,6 +111,38 @@ test('TC-UI-003: useNodesStore keeps errorState explicit on API failure and isol
     await liveStore.refreshOverview()
     assert.equal(liveStore.summary?.total, 1)
 
+    // Updating a live node optimistically updates local state and persists via PATCH
+    let patchMethod = ''
+    let patchUrl = ''
+    let patchBody = ''
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      patchUrl = String(input)
+      patchMethod = init?.method || 'GET'
+      patchBody = String(init?.body || '')
+      return new Response(JSON.stringify({ status: 'updated' }), { status: 200 })
+    }) as typeof fetch
+
+    const updatedOk = await liveStore.updateNode('live-node-1', {
+      display_name: 'Tokyo-Prod-01',
+      region: 'JP-Tokyo',
+    })
+    assert.equal(updatedOk, true)
+    assert.equal(patchMethod, 'PATCH')
+    assert.ok(patchUrl.includes('/api/readonly/nodes/live-node-1'))
+    assert.ok(patchBody.includes('Tokyo-Prod-01'))
+    assert.equal(liveStore.nodes[0].display_name, 'Tokyo-Prod-01')
+
+    // Backend PATCH failure rolls back optimistic state and sets explicit errorState
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: { code: 'db_error', message: 'Save failed' } }), {
+        status: 500,
+      })) as typeof fetch
+    const updatedFail = await liveStore.updateNode('live-node-1', { display_name: 'Should-Rollback' })
+    assert.equal(updatedFail, false)
+    assert.equal(liveStore.nodes[0].display_name, 'Tokyo-Prod-01')
+    assert.equal(liveStore.errorState?.status, 500)
+
+    // Deleting a live node immediately updates nodes & summary and sends DELETE request when authenticated
     let deleteMethod = ''
     let deleteUrl = ''
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {

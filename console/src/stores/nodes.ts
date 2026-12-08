@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { ApiError, deleteNodeApi, fetchNodeDetailApi, fetchOverviewApi } from '../api/client'
+import { ApiError, deleteNodeApi, fetchNodeDetailApi, fetchOverviewApi, updateNodeApi } from '../api/client'
 import type {
   NodeDetailResponse,
   NodeOverviewItem,
@@ -248,6 +248,57 @@ export const useNodesStore = defineStore('nodes', () => {
     nodes.value[idx] = target
   }
 
+  async function updateNode(agentId: string, data: Partial<NodeFormData>): Promise<boolean> {
+    const idx = nodes.value.findIndex((n) => n.agent_id === agentId)
+    const prev = idx !== -1 ? { ...nodes.value[idx]! } : null
+    updateLocalNode(agentId, data)
+
+    if (isDemoMode.value) {
+      return true
+    }
+
+    const auth = useAuthStore()
+    if (!auth.token) {
+      if (idx !== -1 && prev) nodes.value[idx] = prev
+      errorState.value = {
+        status: 401,
+        code: 'unauthorized',
+        message: '修改节点配置需要管理员鉴权',
+        at: new Date().toISOString(),
+      }
+      return false
+    }
+
+    try {
+      await updateNodeApi(agentId, data, auth.token)
+      errorState.value = null
+      return true
+    } catch (err: unknown) {
+      if (idx !== -1 && prev) {
+        nodes.value[idx] = prev
+      }
+      if (err instanceof ApiError) {
+        if (err.status === 401 && auth.isAdmin) {
+          auth.logout()
+        }
+        errorState.value = {
+          status: err.status,
+          code: err.code,
+          message: err.message,
+          at: new Date().toISOString(),
+        }
+      } else {
+        errorState.value = {
+          status: 0,
+          code: 'network_error',
+          message: err instanceof Error ? err.message : '保存节点配置失败',
+          at: new Date().toISOString(),
+        }
+      }
+      return false
+    }
+  }
+
   function recomputeSummary(list: NodeOverviewItem[]) {
     if (!summary.value) return
     summary.value = {
@@ -312,6 +363,7 @@ export const useNodesStore = defineStore('nodes', () => {
     loadNodeDetail,
     createLocalDemoNode,
     updateLocalNode,
+    updateNode,
     deleteNode,
     resetDemoDefaults,
   }

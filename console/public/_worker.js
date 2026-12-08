@@ -21,7 +21,7 @@ let cachedSettings = null
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers':
     'Content-Type, Authorization, Content-Encoding, X-Sprobe-Schema-Version, X-Sprobe-Batch-Id, X-Sprobe-Agent-Id, X-Sprobe-Instance-Id',
 }
@@ -83,6 +83,86 @@ function displayNameFor(agentId, labels, hostname, view) {
   if (view === 'full' && hostname) return hostname
   const compact = String(agentId || '').replace(/-/g, '')
   return `node-${compact.slice(0, 8)}`
+}
+
+function applyConsoleOverridesToMeta(meta, overrides) {
+  if (!meta || !overrides || typeof overrides !== 'object') return meta
+  const nextLabels = { ...(meta.labels || {}) }
+  if (typeof overrides.display_name === 'string' && overrides.display_name.trim()) {
+    nextLabels.display_name = overrides.display_name.trim()
+  }
+  if (typeof overrides.region === 'string' && overrides.region.trim()) {
+    nextLabels.region = overrides.region.trim()
+  }
+  if (typeof overrides.group === 'string' && overrides.group.trim()) {
+    nextLabels.group = overrides.group.trim()
+  }
+  meta.labels = nextLabels
+  if (typeof overrides.hostname === 'string' && overrides.hostname.trim()) {
+    meta.hostname = overrides.hostname.trim()
+  }
+  if (typeof overrides.os === 'string' && overrides.os.trim()) {
+    meta.os = overrides.os.trim()
+  }
+  if (typeof overrides.arch === 'string' && overrides.arch.trim()) {
+    meta.arch = overrides.arch.trim()
+  }
+  if (typeof overrides.cycle_limit_bytes === 'number' && Number.isFinite(overrides.cycle_limit_bytes) && overrides.cycle_limit_bytes >= 0) {
+    meta.cycle_limit_bytes = overrides.cycle_limit_bytes
+    if (typeof meta.cycle_outbound_bytes === 'number') {
+      meta.cycle_outbound_ratio =
+        overrides.cycle_limit_bytes > 0 ? meta.cycle_outbound_bytes / overrides.cycle_limit_bytes : 0
+    }
+  }
+  meta.console_overrides = overrides
+  return meta
+}
+
+function applyConsoleOverridesToSnapshot(snapshot, overrides) {
+  if (!snapshot || !overrides || typeof overrides !== 'object') return snapshot
+  const nextLabels = { ...(snapshot.agent?.labels || {}) }
+  if (typeof overrides.display_name === 'string' && overrides.display_name.trim()) {
+    nextLabels.display_name = overrides.display_name.trim()
+  }
+  if (typeof overrides.region === 'string' && overrides.region.trim()) {
+    nextLabels.region = overrides.region.trim()
+  }
+  if (typeof overrides.group === 'string' && overrides.group.trim()) {
+    nextLabels.group = overrides.group.trim()
+  }
+  const nextAgent = {
+    ...(snapshot.agent || {}),
+    labels: nextLabels,
+    ...(typeof overrides.hostname === 'string' && overrides.hostname.trim()
+      ? { hostname: overrides.hostname.trim() }
+      : {}),
+    ...(typeof overrides.os === 'string' && overrides.os.trim() ? { os: overrides.os.trim() } : {}),
+    ...(typeof overrides.arch === 'string' && overrides.arch.trim() ? { arch: overrides.arch.trim() } : {}),
+  }
+  const nextHost = {
+    ...(snapshot.host || {}),
+    ...(typeof overrides.hostname === 'string' && overrides.hostname.trim()
+      ? { hostname: overrides.hostname.trim() }
+      : {}),
+  }
+  const nextNetwork = { ...(snapshot.network || {}) }
+  if (
+    typeof overrides.cycle_limit_bytes === 'number' &&
+    Number.isFinite(overrides.cycle_limit_bytes) &&
+    overrides.cycle_limit_bytes >= 0
+  ) {
+    nextNetwork.cycle_limit_bytes = overrides.cycle_limit_bytes
+    if (typeof nextNetwork.cycle_outbound_bytes === 'number') {
+      nextNetwork.cycle_outbound_ratio =
+        overrides.cycle_limit_bytes > 0 ? nextNetwork.cycle_outbound_bytes / overrides.cycle_limit_bytes : 0
+    }
+  }
+  return {
+    ...snapshot,
+    agent: nextAgent,
+    host: nextHost,
+    network: nextNetwork,
+  }
 }
 
 function physicalThroughput(snapshot) {
@@ -624,35 +704,39 @@ export default {
           const netAgg = physicalThroughput(latest)
           const diskRatio = maxFilesystemUsage(latest)
 
-          const meta = {
-            agent_id: agentId,
-            hostname: latest.agent?.hostname || latest.host?.hostname || 'unknown',
-            os: latest.agent?.os || 'linux',
-            arch: latest.agent?.arch || 'x86_64',
-            labels: latest.agent?.labels || {},
-            health: {
-              status: latest.health?.status || 'ok',
-              since: latest.health?.since || null,
+          const meta = applyConsoleOverridesToMeta(
+            {
+              agent_id: agentId,
+              hostname: latest.agent?.hostname || latest.host?.hostname || 'unknown',
+              os: latest.agent?.os || 'linux',
+              arch: latest.agent?.arch || 'x86_64',
+              labels: latest.agent?.labels || {},
+              health: {
+                status: latest.health?.status || 'ok',
+                since: latest.health?.since || null,
+              },
+              kpis: {
+                cpu_usage_ratio: latest.cpu?.total?.usage_ratio ?? null,
+                memory_usage_ratio: latest.memory?.usage_ratio ?? null,
+                load_average_1m: latest.load?.average_1m ?? null,
+                uptime_seconds: latest.uptime?.host_seconds ?? null,
+              },
+              alerts: alertFlagsOf(latest),
+              collected_at: latest.collected_at || nowIso,
+              last_push_at: nowIso,
+              last_heartbeat_at: existingMeta.last_heartbeat_at || null,
+              wal_snapshots: existingMeta.wal_snapshots || 0,
+              disk_usage_ratio: diskRatio,
+              network_rx_bytes_per_sec: netAgg.receive,
+              network_tx_bytes_per_sec: netAgg.transmit,
+              physical_interface_count: netAgg.interfaceCount,
+              cycle_outbound_bytes: latest.network?.cycle_outbound_bytes ?? null,
+              cycle_limit_bytes: latest.network?.cycle_limit_bytes ?? null,
+              cycle_outbound_ratio: latest.network?.cycle_outbound_ratio ?? null,
+              console_updated_at: existingMeta.console_updated_at || null,
             },
-            kpis: {
-              cpu_usage_ratio: latest.cpu?.total?.usage_ratio ?? null,
-              memory_usage_ratio: latest.memory?.usage_ratio ?? null,
-              load_average_1m: latest.load?.average_1m ?? null,
-              uptime_seconds: latest.uptime?.host_seconds ?? null,
-            },
-            alerts: alertFlagsOf(latest),
-            collected_at: latest.collected_at || nowIso,
-            last_push_at: nowIso,
-            last_heartbeat_at: existingMeta.last_heartbeat_at || null,
-            wal_snapshots: existingMeta.wal_snapshots || 0,
-            disk_usage_ratio: diskRatio,
-            network_rx_bytes_per_sec: netAgg.receive,
-            network_tx_bytes_per_sec: netAgg.transmit,
-            physical_interface_count: netAgg.interfaceCount,
-            cycle_outbound_bytes: latest.network?.cycle_outbound_bytes ?? null,
-            cycle_limit_bytes: latest.network?.cycle_limit_bytes ?? null,
-            cycle_outbound_ratio: latest.network?.cycle_outbound_ratio ?? null,
-          }
+            existingMeta.console_overrides || null
+          )
 
           await saveNodeRecord(env, request, cache, agentId, meta, latest)
 
@@ -752,6 +836,7 @@ export default {
       }
 
       let latestCollected = ''
+      let latestConsoleUpdated = ''
       const nodes = metaList.map((m) => {
         const online = isOnline(m, nowMs)
         if (online) summary.online += 1
@@ -771,6 +856,9 @@ export default {
 
         if (m.collected_at && m.collected_at > latestCollected) {
           latestCollected = m.collected_at
+        }
+        if (m.console_updated_at && m.console_updated_at > latestConsoleUpdated) {
+          latestConsoleUpdated = m.console_updated_at
         }
 
         const labels = filterLabels(m.labels, requestedView)
@@ -806,7 +894,7 @@ export default {
         }
       })
 
-      const etag = `W/"ov-${latestCollected}-${nodes.length}-${requestedView}"`
+      const etag = `W/"ov-${latestCollected}-${latestConsoleUpdated}-${nodes.length}-${requestedView}"`
       if (request.headers.get('If-None-Match') === etag) {
         return new Response(null, { status: 304, headers: { ...CORS_HEADERS, ETag: etag } })
       }
@@ -830,7 +918,82 @@ export default {
       )
     }
 
-    // 4. GET / DELETE /api/readonly/nodes/:id
+    // 4. GET / PATCH / DELETE /api/readonly/nodes/:id
+    if (url.pathname.startsWith('/api/readonly/nodes/') && request.method === 'PATCH') {
+      if (!isAuthorizedAdmin(request, env)) {
+        return errorRes(401, 'unauthorized', '修改节点配置需要管理员鉴权')
+      }
+      const parts = url.pathname.split('/')
+      const id = decodeURIComponent(parts[parts.length - 1] || '').trim()
+      if (!id) {
+        return errorRes(404, 'not_found', '缺少节点 agent_id')
+      }
+      const prevRec = await loadNodeRecord(env, request, cache, id)
+      if (!prevRec.meta && !prevRec.snapshot) {
+        return errorRes(404, 'node_not_found', `未找到节点 ${id}`)
+      }
+      try {
+        const body = await request.json()
+        const patch = {}
+        if (typeof body?.display_name === 'string' && body.display_name.trim()) {
+          patch.display_name = body.display_name.trim()
+        }
+        if (typeof body?.hostname === 'string' && body.hostname.trim()) {
+          patch.hostname = body.hostname.trim()
+        }
+        if (typeof body?.region === 'string' && body.region.trim()) {
+          patch.region = body.region.trim()
+        }
+        if (typeof body?.group === 'string' && body.group.trim()) {
+          patch.group = body.group.trim()
+        }
+        if (typeof body?.os === 'string' && body.os.trim()) {
+          patch.os = body.os.trim()
+        }
+        if (typeof body?.arch === 'string' && body.arch.trim()) {
+          patch.arch = body.arch.trim()
+        }
+        if (typeof body?.cycle_limit_bytes === 'number' && Number.isFinite(body.cycle_limit_bytes) && body.cycle_limit_bytes >= 0) {
+          patch.cycle_limit_bytes = Math.round(body.cycle_limit_bytes)
+        } else if (
+          typeof body?.monthly_limit_gib === 'number' &&
+          Number.isFinite(body.monthly_limit_gib) &&
+          body.monthly_limit_gib >= 0
+        ) {
+          patch.cycle_limit_bytes = Math.round(body.monthly_limit_gib * 1024 * 1024 * 1024)
+        }
+
+        const baseMeta = {
+          ...(prevRec.meta || {
+            agent_id: id,
+            hostname: prevRec.snapshot?.host?.hostname || prevRec.snapshot?.agent?.hostname || id,
+            os: prevRec.snapshot?.agent?.os || 'linux',
+            arch: prevRec.snapshot?.agent?.arch || 'x86_64',
+            labels: prevRec.snapshot?.agent?.labels || {},
+          }),
+        }
+        const nextOverrides = {
+          ...(baseMeta.console_overrides || {}),
+          ...patch,
+        }
+        baseMeta.console_updated_at = new Date().toISOString()
+        applyConsoleOverridesToMeta(baseMeta, nextOverrides)
+        const nextSnapshot = prevRec.snapshot
+          ? applyConsoleOverridesToSnapshot(prevRec.snapshot, nextOverrides)
+          : null
+
+        await saveNodeRecord(env, request, cache, id, baseMeta, nextSnapshot)
+        return jsonRes({
+          status: 'updated',
+          agent_id: id,
+          display_name: displayNameFor(id, baseMeta.labels, baseMeta.hostname, 'full'),
+          console_updated_at: baseMeta.console_updated_at,
+        })
+      } catch (err) {
+        return errorRes(400, 'invalid_json', err.message || '节点更新参数解析失败')
+      }
+    }
+
     if (url.pathname.startsWith('/api/readonly/nodes/') && request.method === 'DELETE') {
       if (!isAuthorizedAdmin(request, env)) {
         return errorRes(401, 'unauthorized', '删除节点需要管理员鉴权')
@@ -846,7 +1009,7 @@ export default {
 
     if (url.pathname.startsWith('/api/readonly/nodes/') && request.method === 'GET') {
       const parts = url.pathname.split('/')
-      const id = parts[parts.length - 1]
+      const id = decodeURIComponent(parts[parts.length - 1] || '').trim()
       if (!id) {
         return errorRes(404, 'not_found', '缺少节点 agent_id')
       }
@@ -863,6 +1026,7 @@ export default {
       }
 
       const meta = rec.meta || {}
+      const effectiveSnap = applyConsoleOverridesToSnapshot(snapshot, meta.console_overrides)
       const online = meta.last_push_at || meta.last_heartbeat_at ? isOnline(meta, Date.now()) : true
       return jsonRes(
         {
@@ -875,7 +1039,7 @@ export default {
             last_heartbeat_at: meta.last_heartbeat_at || null,
             wal_snapshots: meta.wal_snapshots || 0,
           },
-          snapshot: requestedView === 'full' ? snapshot : publicSnapshotProjection(snapshot),
+          snapshot: requestedView === 'full' ? effectiveSnap : publicSnapshotProjection(effectiveSnap),
         },
         200,
         { 'Cache-Control': 'private, no-store', Vary: 'Authorization' }

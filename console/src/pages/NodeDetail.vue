@@ -92,14 +92,16 @@ function openEditModal() {
   if (!snap.value) return
   auth.requireAdmin(() => {
     const s = snap.value!
+    const overviewNode = store.nodes.find((n) => n.agent_id === s.agent.agent_id)
     editingNode.value = {
       agent_id: s.agent.agent_id,
-      hostname: s.agent.hostname || s.agent.agent_id,
-      display_name: s.agent.labels?.display_name || s.host.hostname || s.agent.agent_id,
+      hostname: s.agent.hostname || s.host?.hostname || overviewNode?.hostname || s.agent.agent_id,
+      display_name:
+        s.agent.labels?.display_name || overviewNode?.display_name || s.host?.hostname || s.agent.agent_id,
       os: (s.agent.os as 'linux' | 'windows' | 'darwin') || 'linux',
       arch: s.agent.arch || 'x86_64',
-      region: s.agent.labels?.region || 'US-West',
-      group: s.agent.labels?.group || '默认集群',
+      region: s.agent.labels?.region || overviewNode?.labels?.region || 'US-West',
+      group: s.agent.labels?.group || overviewNode?.labels?.group || '默认集群',
       cycle_start_day: 1,
       monthly_limit_gib: s.network?.cycle_limit_bytes
         ? Math.round(s.network.cycle_limit_bytes / (1024 ** 3))
@@ -109,9 +111,47 @@ function openEditModal() {
   }, '编辑节点信息需要管理员权限。')
 }
 
-function handleSaveEdit(data: NodeFormData) {
-  if (data.agent_id) {
-    store.updateLocalNode(data.agent_id, data)
+async function handleSaveEdit(data: NodeFormData) {
+  if (!data.agent_id) return
+  const ok = await store.updateNode(data.agent_id, data)
+  if (!ok && !store.isDemoMode) {
+    return
+  }
+  if (detail.value?.snapshot) {
+    const cur = detail.value.snapshot
+    const nextLabels = {
+      ...(cur.agent.labels || {}),
+      display_name: data.display_name || cur.agent.labels?.display_name || cur.agent.agent_id,
+      ...(data.region ? { region: data.region } : {}),
+      ...(data.group ? { group: data.group } : {}),
+    }
+    const limitBytes =
+      typeof data.monthly_limit_gib === 'number'
+        ? Math.round(data.monthly_limit_gib * 1024 * 1024 * 1024)
+        : cur.network.cycle_limit_bytes
+    const outBytes = cur.network.cycle_outbound_bytes ?? null
+    detail.value = {
+      ...detail.value,
+      snapshot: {
+        ...cur,
+        agent: {
+          ...cur.agent,
+          hostname: data.hostname || cur.agent.hostname,
+          os: data.os || cur.agent.os,
+          arch: data.arch || cur.agent.arch,
+          labels: nextLabels,
+        },
+        network: {
+          ...cur.network,
+          cycle_limit_bytes: limitBytes ?? null,
+          cycle_outbound_ratio:
+            outBytes !== null && limitBytes && limitBytes > 0 ? outBytes / limitBytes : cur.network.cycle_outbound_ratio,
+        },
+      },
+    }
+  }
+  if (!store.isDemoMode) {
+    await loadDetail()
   }
 }
 
