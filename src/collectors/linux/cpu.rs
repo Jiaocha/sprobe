@@ -218,7 +218,7 @@ impl LinuxCpuCollector {
                 errors: Vec::new(),
             },
             logical_count,
-            physical_count: logical_count, // 可进一步结合 /proc/cpuinfo 拓扑，默认对齐
+            physical_count: logical_count,
             total,
             cores,
         })
@@ -228,6 +228,50 @@ impl LinuxCpuCollector {
     pub fn collect(&mut self) -> Result<CpuSection, String> {
         let content = std::fs::read_to_string("/proc/stat")
             .map_err(|e| format!("读取 /proc/stat 失败: {e}"))?;
-        self.collect_from_content(&content)
+        let mut section = self.collect_from_content(&content)?;
+        if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo")
+            && let Some(phys) = parse_linux_physical_core_count(&cpuinfo)
+        {
+            section.physical_count = phys.min(section.logical_count).max(1);
+        }
+        Ok(section)
+    }
+}
+
+/// 解析 `/proc/cpuinfo` 拓扑，提取真实物理核心数（去重 `(physical id, core id)`）
+pub fn parse_linux_physical_core_count(cpuinfo: &str) -> Option<usize> {
+    let mut pairs = std::collections::HashSet::new();
+    let mut phys_id: Option<String> = None;
+    let mut core_id: Option<String> = None;
+
+    for raw in cpuinfo.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            if let (Some(p), Some(c)) = (phys_id.take(), core_id.take()) {
+                pairs.insert((p, c));
+            } else {
+                phys_id = None;
+                core_id = None;
+            }
+            continue;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            let val = v.trim();
+            if key == "physical id" {
+                phys_id = Some(val.to_string());
+            } else if key == "core id" {
+                core_id = Some(val.to_string());
+            }
+        }
+    }
+    if let (Some(p), Some(c)) = (phys_id, core_id) {
+        pairs.insert((p, c));
+    }
+
+    if pairs.is_empty() {
+        None
+    } else {
+        Some(pairs.len())
     }
 }

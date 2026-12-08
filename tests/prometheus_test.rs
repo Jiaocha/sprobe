@@ -36,6 +36,7 @@ fn make_mock_snapshot() -> Snapshot {
             virtualization: None,
             cpu_model: Some("Test CPU".to_string()),
             boot_time: now,
+            ip_addresses: Vec::new(),
         },
         collection: CollectionMeta {
             interval_seconds: 10,

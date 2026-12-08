@@ -60,6 +60,8 @@ pub struct HostMeta {
     pub virtualization: Option<String>,
     pub cpu_model: Option<String>,
     pub boot_time: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub ip_addresses: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

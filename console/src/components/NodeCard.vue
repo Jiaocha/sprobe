@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { ArrowDownLeft, ArrowUpRight, CheckCircle2, Edit2, FlaskConical, Trash2, WifiOff } from 'lucide-vue-next'
 import type { NodeOverviewItem } from '../types/contract'
-import { formatRatio, formatSpeed, getRegionBadge } from '../utils/format'
+import { formatBytes, formatRatio, formatSpeed, getRegionBadge } from '../utils/format'
 import QuotaProgress from './QuotaProgress.vue'
 
 defineProps<{
@@ -14,6 +15,16 @@ const emit = defineEmits<{
   (e: 'edit', node: NodeOverviewItem, ev: Event): void
   (e: 'delete', node: NodeOverviewItem, ev: Event): void
 }>()
+
+const copied = ref(false)
+function copyIp(ip: string, ev: Event) {
+  ev.stopPropagation()
+  void navigator.clipboard?.writeText(ip)
+  copied.value = true
+  setTimeout(() => {
+    copied.value = false
+  }, 1500)
+}
 
 function statusBadge(node: NodeOverviewItem) {
   if (!node.is_online) {
@@ -49,8 +60,22 @@ function statusBadge(node: NodeOverviewItem) {
               <FlaskConical class="h-2.5 w-2.5" /> 演示
             </span>
           </div>
-          <p class="mt-0.5 text-[11px] font-mono text-slate-400 truncate">
-            {{ node.os }}/{{ node.arch }} · {{ node.agent_id.slice(0, 8) }}
+          <p class="mt-0.5 text-[11px] font-mono text-slate-400 truncate flex items-center gap-1">
+            <span class="truncate">{{ node.os }}/{{ node.arch }}</span>
+            <template v-if="node.ip_address">
+              <span>·</span>
+              <button
+                v-if="!node.ip_masked"
+                type="button"
+                @click="copyIp(node.ip_address, $event)"
+                class="truncate hover:text-brand-600 cursor-pointer"
+                :title="`点击复制 ${node.ip_address}`"
+              >
+                {{ copied ? '已复制' : node.ip_address }}
+              </button>
+              <span v-else class="truncate" title="解锁管理员权限查看完整 IP">{{ node.ip_address }}</span>
+            </template>
+            <span v-else>· {{ node.agent_id.slice(0, 8) }}</span>
           </p>
         </div>
 
@@ -68,9 +93,12 @@ function statusBadge(node: NodeOverviewItem) {
 
       <div class="space-y-2.5 text-xs">
         <div>
-          <div class="flex justify-between mb-1">
+          <div class="flex justify-between gap-2 mb-1">
             <span class="text-slate-500">CPU</span>
-            <span class="font-mono font-semibold">{{ formatRatio(node.cpu_usage_ratio) }}</span>
+            <span class="font-mono font-semibold tabular-nums whitespace-nowrap">
+              {{ formatRatio(node.cpu_usage_ratio) }}
+              <span v-if="node.cpu_logical_count" class="text-[11px] font-normal text-slate-400">· {{ node.cpu_logical_count }}C</span>
+            </span>
           </div>
           <div class="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
             <div
@@ -81,9 +109,12 @@ function statusBadge(node: NodeOverviewItem) {
         </div>
 
         <div>
-          <div class="flex justify-between mb-1">
+          <div class="flex justify-between gap-2 mb-1">
             <span class="text-slate-500">内存</span>
-            <span class="font-mono font-semibold">{{ formatRatio(node.memory_usage_ratio) }}</span>
+            <span class="font-mono font-semibold tabular-nums whitespace-nowrap truncate">
+              {{ formatRatio(node.memory_usage_ratio) }}
+              <span v-if="node.memory_total_bytes" class="text-[11px] font-normal text-slate-400">· {{ formatBytes(node.memory_used_bytes) }} / {{ formatBytes(node.memory_total_bytes) }}</span>
+            </span>
           </div>
           <div class="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
             <div
@@ -94,9 +125,12 @@ function statusBadge(node: NodeOverviewItem) {
         </div>
 
         <div>
-          <div class="flex justify-between mb-1">
+          <div class="flex justify-between gap-2 mb-1">
             <span class="text-slate-500">磁盘峰值</span>
-            <span class="font-mono font-semibold">{{ formatRatio(node.disk_usage_ratio) }}</span>
+            <span class="font-mono font-semibold tabular-nums whitespace-nowrap truncate">
+              {{ formatRatio(node.disk_usage_ratio) }}
+              <span v-if="node.disk_total_bytes" class="text-[11px] font-normal text-slate-400">· {{ formatBytes(node.disk_used_bytes) }} / {{ formatBytes(node.disk_total_bytes) }}</span>
+            </span>
           </div>
           <div class="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
             <div

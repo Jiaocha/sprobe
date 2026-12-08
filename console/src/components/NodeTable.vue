@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Edit2, Trash2 } from 'lucide-vue-next'
 import type { NodeOverviewItem } from '../types/contract'
-import { formatRatio, formatSpeed, getRegionBadge } from '../utils/format'
+import { formatBytes, formatRatio, formatSpeed, getRegionBadge } from '../utils/format'
 
 defineProps<{
   nodes: NodeOverviewItem[]
@@ -46,7 +46,9 @@ const emit = defineEmits<{
                     {{ n.display_name || n.hostname }}
                     <span v-if="isDemo" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-950 dark:text-amber-300">演示</span>
                   </div>
-                  <div class="text-[11px] font-mono text-slate-400">{{ n.os }}/{{ n.arch }}</div>
+                  <div class="text-[11px] font-mono text-slate-400 truncate max-w-[220px]">
+                    {{ n.os }}/{{ n.arch }}{{ n.ip_address ? ` · ${n.ip_address}` : '' }}
+                  </div>
                 </div>
               </div>
             </td>
@@ -64,9 +66,18 @@ const emit = defineEmits<{
                 {{ !n.is_online ? '离线' : n.health_status }}
               </span>
             </td>
-            <td class="px-4 py-3 text-right font-mono">{{ formatRatio(n.cpu_usage_ratio) }}</td>
-            <td class="px-4 py-3 text-right font-mono">{{ formatRatio(n.memory_usage_ratio) }}</td>
-            <td class="px-4 py-3 text-right font-mono">{{ formatRatio(n.disk_usage_ratio) }}</td>
+            <td class="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+              <div>{{ formatRatio(n.cpu_usage_ratio) }}</div>
+              <div v-if="n.cpu_logical_count" class="text-[11px] text-slate-400">{{ n.cpu_logical_count }} 核</div>
+            </td>
+            <td class="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+              <div>{{ formatRatio(n.memory_usage_ratio) }}</div>
+              <div v-if="n.memory_total_bytes" class="text-[11px] text-slate-400">{{ formatBytes(n.memory_used_bytes) }} / {{ formatBytes(n.memory_total_bytes) }}</div>
+            </td>
+            <td class="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+              <div>{{ formatRatio(n.disk_usage_ratio) }}</div>
+              <div v-if="n.disk_total_bytes" class="text-[11px] text-slate-400">{{ formatBytes(n.disk_used_bytes) }} / {{ formatBytes(n.disk_total_bytes) }}</div>
+            </td>
             <td class="px-4 py-3 text-right font-mono">{{ n.load_1m !== null ? n.load_1m.toFixed(2) : '—' }}</td>
             <td class="px-4 py-3 text-right font-mono whitespace-nowrap">
               <span class="text-sky-600 dark:text-sky-400">{{ formatSpeed(n.network_rx_bytes_per_sec) }}</span>

@@ -43,6 +43,7 @@ export interface HostMeta {
   virtualization: string | null
   cpu_model: string | null
   boot_time: string
+  ip_addresses?: string[]
 }
 
 export interface CollectionMeta {
@@ -375,12 +376,21 @@ export interface NodeOverviewItem {
   os: string
   arch: string
   labels: Record<string, string>
+  ip_address?: string | null
+  ip_masked?: boolean
+  host_ips?: string[]
   health_status: HealthStatus
   is_online: boolean
   last_seen: string
   cpu_usage_ratio: number | null
+  cpu_logical_count?: number | null
+  cpu_physical_count?: number | null
   memory_usage_ratio: number | null
+  memory_total_bytes?: number | null
+  memory_used_bytes?: number | null
   disk_usage_ratio: number | null
+  disk_total_bytes?: number | null
+  disk_used_bytes?: number | null
   load_1m: number | null
   network_rx_bytes_per_sec: number | null
   network_tx_bytes_per_sec: number | null
@@ -391,6 +401,9 @@ export interface NodeOverviewItem {
 
 export interface AgentRuntime {
   online: boolean
+  ip_address?: string | null
+  ip_masked?: boolean
+  host_ips?: string[]
   last_push_at: string | null
   last_heartbeat_at: string | null
   wal_snapshots: number
@@ -427,6 +440,15 @@ export interface NodeOverviewWireItem {
   online: boolean
   console?: {
     hostname?: string | null
+    ip_address?: string | null
+    ip_masked?: boolean
+    host_ips?: string[]
+    cpu_logical_count?: number | null
+    cpu_physical_count?: number | null
+    memory_total_bytes?: number | null
+    memory_used_bytes?: number | null
+    disk_total_bytes?: number | null
+    disk_used_bytes?: number | null
     last_seen?: string | null
     last_push_at?: string | null
     last_heartbeat_at?: string | null

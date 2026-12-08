@@ -529,3 +529,161 @@ test('TC-EDG-004: D1 persistence survives cross-POP queries and preserves snapsh
   assert.equal(delAuth.status, 200)
   assert.equal(db.nodeState.has('agent-d1-global-001'), false)
 })
+
+test('TC-EDG-005: worker aggregates IP, CPU cores, memory & deduplicated disk capacity with view-based masking', async () => {
+  const db = createMockD1()
+  const d1Env = { ...TEST_ENV, DB: db }
+  const snap = makeValidSnapshot(20)
+  ;(snap.agent as Record<string, unknown>).agent_id = 'agent-spec-cap-001'
+  ;(snap.host as Record<string, unknown>).ip_addresses = ['10.0.0.15']
+  ;(snap.filesystems as Record<string, unknown>).items = [
+    {
+      device: '/dev/nvme0n1p1',
+      mountpoint: '/',
+      fstype: 'ext4',
+      read_only: false,
+      total_bytes: 50_000_000_000,
+      used_bytes: 20_000_000_000,
+      usage_ratio: 0.4,
+    },
+    {
+      device: '/dev/nvme0n1p1',
+      mountpoint: '/var/lib/bind',
+      fstype: 'ext4',
+      read_only: false,
+      total_bytes: 50_000_000_000,
+      used_bytes: 20_000_000_000,
+      usage_ratio: 0.4,
+    },
+    {
+      device: 'overlay',
+      mountpoint: '/var/lib/docker/overlay2/abc',
+      fstype: 'overlay',
+      read_only: false,
+      total_bytes: 50_000_000_000,
+      used_bytes: 20_000_000_000,
+      usage_ratio: 0.4,
+    },
+    {
+      device: 'tmpfs',
+      mountpoint: '/run',
+      fstype: 'tmpfs',
+      read_only: false,
+      total_bytes: 1_000_000_000,
+      used_bytes: 100_000_000,
+      usage_ratio: 0.1,
+    },
+    {
+      device: '/dev/sda1',
+      mountpoint: '/mnt/data',
+      fstype: 'xfs',
+      read_only: false,
+      total_bytes: 100_000_000_000,
+      used_bytes: 10_000_000_000,
+      usage_ratio: 0.1,
+    },
+  ]
+
+  const ingestRes = await worker.fetch(
+    new Request('https://example.test/api/v1/ingest', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'CF-Connecting-IP': '203.0.113.42',
+      },
+      body: JSON.stringify({
+        schema_version: '1.0',
+        batch_id: 'spec-batch-001',
+        agent_id: 'agent-spec-cap-001',
+        instance_id: 'inst-spec',
+        snapshots: [snap],
+      }),
+    }),
+    d1Env
+  )
+  assert.equal(ingestRes.status, 200)
+
+  // Public overview exposes masked IP + full capacity specs
+  const pubOv = await worker.fetch(new Request('https://example.test/api/readonly/overview'), d1Env)
+  assert.equal(pubOv.status, 200)
+  const pubOvJson = (await pubOv.json()) as {
+    nodes: Array<{ agent_id: string; console: Record<string, unknown> }>
+  }
+  const pubNode = pubOvJson.nodes.find((n) => n.agent_id === 'agent-spec-cap-001')!
+  assert.equal(pubNode.console.ip_address, '203.0.*.*')
+  assert.equal(pubNode.console.ip_masked, true)
+  assert.equal(pubNode.console.host_ips, undefined)
+  assert.equal(pubNode.console.cpu_logical_count, 4)
+  assert.equal(pubNode.console.cpu_physical_count, 2)
+  assert.equal(pubNode.console.memory_total_bytes, 8589934592)
+  assert.equal(pubNode.console.memory_used_bytes, 4294967296)
+  assert.equal(pubNode.console.disk_total_bytes, 150_000_000_000)
+  assert.equal(pubNode.console.disk_used_bytes, 30_000_000_000)
+
+  // Full overview exposes unmasked IP & host_ips
+  const fullOv = await worker.fetch(
+    new Request('https://example.test/api/readonly/overview?view=full', {
+      headers: { Authorization: `Bearer ${TEST_ENV.ADMIN_PASSWORD}` },
+    }),
+    d1Env
+  )
+  assert.equal(fullOv.status, 200)
+  const fullOvJson = (await fullOv.json()) as {
+    nodes: Array<{ agent_id: string; console: Record<string, unknown> }>
+  }
+  const fullNode = fullOvJson.nodes.find((n) => n.agent_id === 'agent-spec-cap-001')!
+  assert.equal(fullNode.console.ip_address, '203.0.113.42')
+  assert.equal(fullNode.console.ip_masked, false)
+  assert.deepEqual(fullNode.console.host_ips, ['10.0.0.15'])
+
+  // Public detail anonymizes IP & strips host.ip_addresses; full detail restores them
+  const pubDet = await worker.fetch(
+    new Request('https://example.test/api/readonly/nodes/agent-spec-cap-001?view=public'),
+    d1Env
+  )
+  const pubDetJson = (await pubDet.json()) as {
+    agent_runtime: { ip_address: string | null; ip_masked: boolean }
+    snapshot: { host: Record<string, unknown> }
+  }
+  assert.equal(pubDetJson.agent_runtime.ip_address, '203.0.*.*')
+  assert.equal(pubDetJson.agent_runtime.ip_masked, true)
+  assert.equal(pubDetJson.snapshot.host.ip_addresses, undefined)
+
+  const fullDet = await worker.fetch(
+    new Request('https://example.test/api/readonly/nodes/agent-spec-cap-001?view=full', {
+      headers: { Authorization: `Bearer ${TEST_ENV.ADMIN_PASSWORD}` },
+    }),
+    d1Env
+  )
+  const fullDetJson = (await fullDet.json()) as {
+    agent_runtime: { ip_address: string | null; ip_masked: boolean; host_ips?: string[] }
+  }
+  assert.equal(fullDetJson.agent_runtime.ip_address, '203.0.113.42')
+  assert.equal(fullDetJson.agent_runtime.ip_masked, false)
+  assert.deepEqual(fullDetJson.agent_runtime.host_ips, ['10.0.0.15'])
+
+  // Loopback IP alone does not populate public IP
+  const snapLoop = makeValidSnapshot(21)
+  ;(snapLoop.agent as Record<string, unknown>).agent_id = 'agent-loopback-001'
+  await worker.fetch(
+    new Request('https://example.test/api/v1/ingest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '127.0.0.1' },
+      body: JSON.stringify({
+        schema_version: '1.0',
+        batch_id: 'loop-batch-001',
+        agent_id: 'agent-loopback-001',
+        instance_id: 'inst-loop',
+        snapshots: [snapLoop],
+      }),
+    }),
+    d1Env
+  )
+  const loopOv = await worker.fetch(new Request('https://example.test/api/readonly/overview'), d1Env)
+  const loopOvJson = (await loopOv.json()) as {
+    nodes: Array<{ agent_id: string; console: Record<string, unknown> }>
+  }
+  const loopNode = loopOvJson.nodes.find((n) => n.agent_id === 'agent-loopback-001')!
+  assert.equal(loopNode.console.ip_address, null)
+  assert.equal(loopNode.console.ip_masked, false)
+})

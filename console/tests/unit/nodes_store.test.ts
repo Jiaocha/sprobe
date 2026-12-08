@@ -89,7 +89,17 @@ test('TC-UI-003: useNodesStore keeps errorState explicit on API failure and isol
               },
               collected_at: '2026-12-08T09:00:00Z',
               online: true,
-              console: { disk_usage_ratio: 0.45 },
+              console: {
+                ip_address: '198.51.*.*',
+                ip_masked: true,
+                cpu_logical_count: 4,
+                cpu_physical_count: 2,
+                memory_total_bytes: 4294967296,
+                memory_used_bytes: 1460288880,
+                disk_total_bytes: 53687091200,
+                disk_used_bytes: 24159191040,
+                disk_usage_ratio: 0.45,
+              },
             },
           ],
           next_cursor: null,
@@ -102,6 +112,11 @@ test('TC-UI-003: useNodesStore keeps errorState explicit on API failure and isol
     assert.equal(store.isLive, true)
     assert.equal(store.nodes.length, 1)
     assert.equal(store.nodes[0].agent_id, 'live-node-1')
+    assert.equal(store.nodes[0].ip_address, '198.51.*.*')
+    assert.equal(store.nodes[0].ip_masked, true)
+    assert.equal(store.nodes[0].cpu_logical_count, 4)
+    assert.equal(store.nodes[0].memory_total_bytes, 4294967296)
+    assert.equal(store.nodes[0].disk_total_bytes, 53687091200)
     assert.equal(store.summary?.total, 1)
 
     // Deleting a live node immediately updates nodes & summary and sends DELETE request when authenticated

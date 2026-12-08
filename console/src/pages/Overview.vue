@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, defineAsyncComponent } from 'vue'
+import { ref, computed, defineAsyncComponent, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Activity,
@@ -20,8 +20,8 @@ import { useNodesStore, type NodeFormData } from '../stores/nodes'
 import { usePolling } from '../composables/usePolling'
 import DemoBanner from '../components/DemoBanner.vue'
 import NodeCard from '../components/NodeCard.vue'
-import NodeTable from '../components/NodeTable.vue'
 
+const NodeTable = defineAsyncComponent(() => import('../components/NodeTable.vue'))
 const ServerModal = defineAsyncComponent(() => import('../components/ServerModal.vue'))
 
 const router = useRouter()
@@ -39,6 +39,15 @@ const nodeToDelete = ref<{ id: string; name: string } | null>(null)
 
 const { refresh } = usePolling((signal) => store.refreshOverview(signal), 10_000)
 
+watch(
+  () => auth.isAdmin,
+  () => {
+    if (!store.isDemoMode) {
+      void store.refreshOverview()
+    }
+  }
+)
+
 const osList = computed(() => Array.from(new Set(store.nodes.map((n) => n.os))).sort())
 
 const filteredNodes = computed(() => {
@@ -55,6 +64,7 @@ const filteredNodes = computed(() => {
     return (
       (n.display_name || '').toLowerCase().includes(q) ||
       (n.hostname || '').toLowerCase().includes(q) ||
+      (n.ip_address || '').toLowerCase().includes(q) ||
       n.agent_id.toLowerCase().includes(q) ||
       labelsText.includes(q)
     )
@@ -123,20 +133,6 @@ function confirmDeleteNode() {
 <template>
   <div class="space-y-6">
     <DemoBanner />
-
-    <div
-      v-if="store.errorState && !store.isDemoMode"
-      class="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200"
-    >
-      <span>操作提示：{{ store.errorState.message }}（{{ store.errorState.code }}）</span>
-      <button
-        type="button"
-        @click="store.errorState = null"
-        class="shrink-0 rounded px-2 py-0.5 text-[11px] font-medium hover:bg-rose-100 dark:hover:bg-rose-900/50 cursor-pointer"
-      >
-        关闭
-      </button>
-    </div>
 
     <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <div>

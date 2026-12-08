@@ -1,6 +1,9 @@
 //! Linux 采集器与解析器测试
 
-use sprobe::collectors::linux::cpu::{LinuxCpuCollector, parse_proc_stat};
+use sprobe::collectors::host::{parse_proc_if_inet6, parse_proc_net_fib_trie};
+use sprobe::collectors::linux::cpu::{
+    LinuxCpuCollector, parse_linux_physical_core_count, parse_proc_stat,
+};
 use sprobe::collectors::linux::memory::LinuxMemoryCollector;
 
 const MOCK_PROC_STAT_1: &str = r#"cpu  1000 100 500 8000 200 50 20 10 0 0
@@ -64,6 +67,15 @@ fn test_linux_proc_stat_parse_and_diff() {
     assert_eq!(cores.len(), 2);
     assert_eq!(cores[0].name, "cpu0");
     assert_eq!(cores[1].name, "cpu1");
+
+    let cpuinfo = "processor\t: 0\nphysical id\t: 0\ncore id\t\t: 0\n\nprocessor\t: 1\nphysical id\t: 0\ncore id\t\t: 0\n\nprocessor\t: 2\nphysical id\t: 0\ncore id\t\t: 1\n\nprocessor\t: 3\nphysical id\t: 0\ncore id\t\t: 1\n";
+    assert_eq!(parse_linux_physical_core_count(cpuinfo), Some(2));
+
+    let fib_trie = "Main:\n  +-- 10.0.0.0/8\n     |-- 10.0.0.15\n        /32 host LOCAL\n  +-- 127.0.0.0/8\n     |-- 127.0.0.1\n        /32 host LOCAL\n";
+    assert_eq!(parse_proc_net_fib_trie(fib_trie), vec!["10.0.0.15".to_string()]);
+
+    let if_inet6 = "fe8000000000000002155dfffe000001 02 40 20 80     eth0\n24084005000000010000000000000042 02 40 00 80     eth0\n00000000000000000000000000000001 01 80 10 80       lo\n";
+    assert_eq!(parse_proc_if_inet6(if_inet6), vec!["2408:4005:0:1::42".to_string()]);
 
     let mut collector = LinuxCpuCollector::new();
 

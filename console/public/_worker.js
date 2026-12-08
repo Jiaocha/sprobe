@@ -202,6 +202,194 @@ function maxFilesystemUsage(snapshot) {
   return max
 }
 
+const IGNORED_DISK_FSTYPES = new Set([
+  'tmpfs',
+  'devtmpfs',
+  'overlay',
+  'squashfs',
+  'proc',
+  'sysfs',
+  'cgroup',
+  'cgroup2',
+  'pstore',
+  'bpf',
+  'autofs',
+  'mqueue',
+  'hugetlbfs',
+  'debugfs',
+  'tracefs',
+  'fusectl',
+  'configfs',
+  'ramfs',
+  'binfmt_misc',
+  'securityfs',
+  'efivarfs',
+  'nfs',
+  'nfs4',
+  'cifs',
+  'smbfs',
+  'fuse.lxcfs',
+  'iso9660',
+  'udf',
+])
+
+function aggregateFilesystemCapacity(snapshot) {
+  const items = snapshot?.filesystems?.items || []
+  if (!Array.isArray(items) || items.length === 0) {
+    return { totalBytes: null, usedBytes: null }
+  }
+  const byVolume = new Map()
+  for (const item of items) {
+    if (!item || item.read_only) continue
+    if (typeof item.total_bytes !== 'number' || !Number.isFinite(item.total_bytes) || item.total_bytes <= 0) {
+      continue
+    }
+    const fstype = String(item.fstype || '').toLowerCase()
+    if (IGNORED_DISK_FSTYPES.has(fstype)) continue
+    const key = String(item.volume_id || item.device || item.mountpoint || '').trim()
+    if (!key) continue
+    const prev = byVolume.get(key)
+    if (!prev || item.mountpoint === '/' || (prev.mountpoint !== '/' && item.total_bytes > prev.total_bytes)) {
+      byVolume.set(key, item)
+    }
+  }
+
+  let selected = Array.from(byVolume.values())
+  if (selected.length === 0) {
+    // 容器根挂载兜底（如仅存 overlay/单个大分区）
+    let largest = null
+    for (const item of items) {
+      const fstype = String(item?.fstype || '').toLowerCase()
+      if (!item || fstype === 'tmpfs' || fstype === 'devtmpfs') continue
+      if (typeof item.total_bytes === 'number' && item.total_bytes > 0) {
+        if (!largest || item.total_bytes > largest.total_bytes) {
+          largest = item
+        }
+      }
+    }
+    if (largest) selected = [largest]
+  }
+
+  if (selected.length === 0) {
+    return { totalBytes: null, usedBytes: null }
+  }
+  let totalBytes = 0
+  let usedBytes = 0
+  for (const item of selected) {
+    totalBytes += item.total_bytes
+    if (typeof item.used_bytes === 'number' && Number.isFinite(item.used_bytes) && item.used_bytes >= 0) {
+      usedBytes += item.used_bytes
+    }
+  }
+  return totalBytes > 0 ? { totalBytes, usedBytes } : { totalBytes: null, usedBytes: null }
+}
+
+function normalizeIpCandidate(raw) {
+  if (typeof raw !== 'string') return null
+  let ip = raw.trim()
+  if (!ip) return null
+  if (ip.startsWith('[') && ip.includes(']')) {
+    ip = ip.slice(1, ip.indexOf(']'))
+  }
+  if (ip.toLowerCase().startsWith('::ffff:')) {
+    ip = ip.slice(7)
+  }
+  if (
+    ip === '127.0.0.1' ||
+    ip === '::1' ||
+    ip === '0.0.0.0' ||
+    ip.toLowerCase() === 'localhost'
+  ) {
+    return null
+  }
+  return ip
+}
+
+function extractRequestClientIp(request) {
+  if (!request?.headers) return null
+  const cfIp = normalizeIpCandidate(request.headers.get('CF-Connecting-IP'))
+  if (cfIp) return cfIp
+  const xff = request.headers.get('X-Forwarded-For')
+  if (typeof xff === 'string' && xff.length > 0) {
+    return normalizeIpCandidate(xff.split(',')[0])
+  }
+  return null
+}
+
+function isPrivateOrReservedIp(ip) {
+  if (!ip) return true
+  if (ip.includes('.') && !ip.includes(':')) {
+    const p = ip.split('.').map(Number)
+    if (p.length !== 4 || p.some(Number.isNaN)) return true
+    if (p[0] === 10) return true
+    if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return true
+    if (p[0] === 192 && p[1] === 168) return true
+    if (p[0] === 169 && p[1] === 254) return true
+    if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return true
+    if (p[0] === 127 || p[0] === 0) return true
+    return false
+  }
+  const low = ip.toLowerCase()
+  return low.startsWith('fc') || low.startsWith('fd') || low.startsWith('fe80:') || low === '::1'
+}
+
+function resolveNodeIp(meta, snapshot, fallbackIp = null) {
+  const hostIps = [
+    ...(Array.isArray(snapshot?.host?.ip_addresses) ? snapshot.host.ip_addresses : []),
+    ...(Array.isArray(meta?.host_ips) ? meta.host_ips : []),
+  ]
+    .map(normalizeIpCandidate)
+    .filter(Boolean)
+  const publicHostIp = hostIps.find((ip) => !isPrivateOrReservedIp(ip)) || null
+  const anyHostIp = hostIps[0] || null
+
+  const candidates = [
+    meta?.console_overrides?.ip_address,
+    meta?.labels?.public_ip,
+    meta?.labels?.ipv4,
+    meta?.labels?.ip,
+    publicHostIp,
+    meta?.observed_ip,
+    fallbackIp,
+    anyHostIp,
+  ]
+  for (const c of candidates) {
+    const ip = normalizeIpCandidate(c)
+    if (ip) return ip
+  }
+  return null
+}
+
+function maskIpAddress(ip) {
+  const clean = normalizeIpCandidate(ip)
+  if (!clean) return null
+  if (clean.includes('.') && !clean.includes(':')) {
+    const parts = clean.split('.')
+    if (parts.length === 4) {
+      return `${parts[0]}.${parts[1]}.*.*`
+    }
+  }
+  if (clean.includes(':')) {
+    const groups = clean.split(':').filter((g) => g.length > 0)
+    if (groups.length >= 2) {
+      return `${groups[0]}:${groups[1]}::*`
+    }
+    return `${groups[0] || '::'}::*`
+  }
+  return null
+}
+
+function formatIpForView(rawIp, view) {
+  const clean = normalizeIpCandidate(rawIp)
+  if (!clean) {
+    return { ip_address: null, ip_masked: false }
+  }
+  if (view === 'full') {
+    return { ip_address: clean, ip_masked: false }
+  }
+  return { ip_address: maskIpAddress(clean), ip_masked: true }
+}
+
 function isOnline(meta, nowMs) {
   const stamps = [meta.last_push_at, meta.last_heartbeat_at]
     .filter((v) => typeof v === 'string' && v.length > 0)
@@ -703,6 +891,11 @@ export default {
           const existingMeta = prevRec.meta || {}
           const netAgg = physicalThroughput(latest)
           const diskRatio = maxFilesystemUsage(latest)
+          const diskCap = aggregateFilesystemCapacity(latest)
+          const requestIp = extractRequestClientIp(request)
+          const hostIps = Array.isArray(latest.host?.ip_addresses)
+            ? latest.host.ip_addresses.map(normalizeIpCandidate).filter(Boolean)
+            : existingMeta.host_ips || []
 
           const meta = applyConsoleOverridesToMeta(
             {
@@ -726,6 +919,26 @@ export default {
               last_push_at: nowIso,
               last_heartbeat_at: existingMeta.last_heartbeat_at || null,
               wal_snapshots: existingMeta.wal_snapshots || 0,
+              observed_ip: requestIp || existingMeta.observed_ip || null,
+              host_ips: hostIps,
+              cpu_logical_count:
+                typeof latest.cpu?.logical_count === 'number' && latest.cpu.logical_count > 0
+                  ? latest.cpu.logical_count
+                  : null,
+              cpu_physical_count:
+                typeof latest.cpu?.physical_count === 'number' && latest.cpu.physical_count > 0
+                  ? latest.cpu.physical_count
+                  : null,
+              memory_total_bytes:
+                typeof latest.memory?.total_bytes === 'number' && latest.memory.total_bytes > 0
+                  ? latest.memory.total_bytes
+                  : null,
+              memory_used_bytes:
+                typeof latest.memory?.used_bytes === 'number' && latest.memory.used_bytes >= 0
+                  ? latest.memory.used_bytes
+                  : null,
+              disk_total_bytes: diskCap.totalBytes,
+              disk_used_bytes: diskCap.usedBytes,
               disk_usage_ratio: diskRatio,
               network_rx_bytes_per_sec: netAgg.receive,
               network_tx_bytes_per_sec: netAgg.transmit,
@@ -808,6 +1021,10 @@ export default {
           last_push_at: null,
         }
         existing.last_heartbeat_at = nowIso
+        const hbIp = extractRequestClientIp(request)
+        if (hbIp && !existing.observed_ip) {
+          existing.observed_ip = hbIp
+        }
         if (typeof hb.wal_snapshots === 'number') {
           existing.wal_snapshots = hb.wal_snapshots
         }
@@ -862,6 +1079,7 @@ export default {
         }
 
         const labels = filterLabels(m.labels, requestedView)
+        const ipInfo = formatIpForView(resolveNodeIp(m, null), requestedView)
         return {
           agent_id: m.agent_id,
           display_name: displayNameFor(m.agent_id, labels, m.hostname, requestedView),
@@ -879,6 +1097,17 @@ export default {
           online,
           console: {
             ...(requestedView === 'full' ? { hostname: m.hostname } : {}),
+            ip_address: ipInfo.ip_address,
+            ip_masked: ipInfo.ip_masked,
+            ...(requestedView === 'full' && Array.isArray(m.host_ips) && m.host_ips.length > 0
+              ? { host_ips: m.host_ips }
+              : {}),
+            cpu_logical_count: m.cpu_logical_count ?? null,
+            cpu_physical_count: m.cpu_physical_count ?? null,
+            memory_total_bytes: m.memory_total_bytes ?? null,
+            memory_used_bytes: m.memory_used_bytes ?? null,
+            disk_total_bytes: m.disk_total_bytes ?? null,
+            disk_used_bytes: m.disk_used_bytes ?? null,
             last_seen: m.last_push_at || m.last_heartbeat_at || m.collected_at || null,
             last_push_at: m.last_push_at || null,
             last_heartbeat_at: m.last_heartbeat_at || null,
@@ -952,6 +1181,10 @@ export default {
         }
         if (typeof body?.arch === 'string' && body.arch.trim()) {
           patch.arch = body.arch.trim()
+        }
+        if (typeof body?.ip_address === 'string') {
+          const cleanIp = normalizeIpCandidate(body.ip_address)
+          if (cleanIp) patch.ip_address = cleanIp
         }
         if (typeof body?.cycle_limit_bytes === 'number' && Number.isFinite(body.cycle_limit_bytes) && body.cycle_limit_bytes >= 0) {
           patch.cycle_limit_bytes = Math.round(body.cycle_limit_bytes)
@@ -1027,6 +1260,7 @@ export default {
 
       const meta = rec.meta || {}
       const effectiveSnap = applyConsoleOverridesToSnapshot(snapshot, meta.console_overrides)
+      const ipInfo = formatIpForView(resolveNodeIp(meta, effectiveSnap), requestedView)
       const online = meta.last_push_at || meta.last_heartbeat_at ? isOnline(meta, Date.now()) : true
       return jsonRes(
         {
@@ -1035,6 +1269,11 @@ export default {
           view: requestedView,
           agent_runtime: {
             online,
+            ip_address: ipInfo.ip_address,
+            ip_masked: ipInfo.ip_masked,
+            ...(requestedView === 'full' && Array.isArray(meta.host_ips) && meta.host_ips.length > 0
+              ? { host_ips: meta.host_ips }
+              : {}),
             last_push_at: meta.last_push_at || snapshot.collected_at || null,
             last_heartbeat_at: meta.last_heartbeat_at || null,
             wal_snapshots: meta.wal_snapshots || 0,
