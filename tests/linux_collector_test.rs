@@ -72,10 +72,16 @@ fn test_linux_proc_stat_parse_and_diff() {
     assert_eq!(parse_linux_physical_core_count(cpuinfo), Some(2));
 
     let fib_trie = "Main:\n  +-- 10.0.0.0/8\n     |-- 10.0.0.15\n        /32 host LOCAL\n  +-- 127.0.0.0/8\n     |-- 127.0.0.1\n        /32 host LOCAL\n";
-    assert_eq!(parse_proc_net_fib_trie(fib_trie), vec!["10.0.0.15".to_string()]);
+    assert_eq!(
+        parse_proc_net_fib_trie(fib_trie),
+        vec!["10.0.0.15".to_string()]
+    );
 
     let if_inet6 = "fe8000000000000002155dfffe000001 02 40 20 80     eth0\n24084005000000010000000000000042 02 40 00 80     eth0\n00000000000000000000000000000001 01 80 10 80       lo\n";
-    assert_eq!(parse_proc_if_inet6(if_inet6), vec!["2408:4005:0:1::42".to_string()]);
+    assert_eq!(
+        parse_proc_if_inet6(if_inet6),
+        vec!["2408:4005:0:1::42".to_string()]
+    );
 
     let mut collector = LinuxCpuCollector::new();
 
