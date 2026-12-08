@@ -21,7 +21,6 @@ const width = 460
 const height = 112
 const padX = 8
 const padY = 10
-let chartCounter = 0
 
 const ceiling = computed(() => {
   if (typeof props.maxValue === 'number' && props.maxValue > 0) return props.maxValue
@@ -34,7 +33,7 @@ const ceiling = computed(() => {
   return m * 1.15
 })
 
-const chartId = ++chartCounter
+const chartId = Math.random().toString(36).slice(2, 8)
 
 /** 按真实 null 缺失切分多段 SVG 路径（绝不将 null 填充成 0） */
 function buildPaths(values: Array<number | null>): Array<{ line: string; area: string }> {
